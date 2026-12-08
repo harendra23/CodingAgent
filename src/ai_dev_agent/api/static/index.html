@@ -129,6 +129,78 @@
     .architecture-diagram svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
     .diagram-fallback { margin: 0; }
     .code-diff { margin-top: 14px; }
+    .approval-panel{ margin-top:24px; padding:20px; border:1px solid var(--line); background:white;}
+
+    .approval-actions{
+        display:flex;
+        gap:12px;
+        margin-top:16px;
+    }
+
+    .approve-btn{
+        background:var(--green-dark);
+        color:white;
+    }
+
+    .reject-btn{
+        background:#fff;
+        color:var(--red);
+    }
+
+    .regenerate-btn{
+        background:var(--amber-pale);
+    }
+
+    .workflow-completion-panel {
+        margin-bottom: 20px;
+        padding: 20px;
+        border-radius: 8px;
+        border: 2px solid #16a34a;
+        background: #ecfdf5;
+    }
+
+    .workflow-completion-panel.hidden {
+        display: none;
+    }
+
+    .workflow-completion-title {
+        font-size: 20px;
+        font-weight: 700;
+        color: #166534;
+        margin-bottom: 12px;
+    }
+
+    .workflow-completion-message {
+        margin-bottom: 16px;
+        color: #14532d;
+    }
+
+    .workflow-completion-grid {
+        display: grid;
+        gap: 12px;
+    }
+
+    .workflow-completion-item {
+        background: white;
+        border: 1px solid #d1d5db;
+        border-radius: 6px;
+        padding: 12px;
+    }
+
+    .workflow-completion-label {
+        font-weight: 600;
+        margin-bottom: 4px;
+    }
+
+    .workflow-completion-link {
+        color: #2563eb;
+        font-weight: 600;
+        text-decoration: none;
+    }
+
+    .workflow-completion-link:hover {
+        text-decoration: underline;
+    }
 
     @keyframes arrive { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
     @media (max-width: 680px) {
@@ -206,7 +278,12 @@
         </div>
         <p class="disclaimer">AI-generated analysis can miss context. Confirm each finding against the linked source material.</p>
       </section>
-
+     ## approval panel for human review and approval of the generated code, tests, and pull request content
+      <section id="approval-panel" class="approval-panel" hidden>
+      </section>
+      <section id="workflow-completion-panel" class="workflow-completion-panel hidden"> 
+      </section>
+      
       <section class="workflow-results" id="workflow-results" aria-live="polite" hidden>
         <div class="workflow-heading">
           <h2>Delivery workflow</h2>
@@ -501,6 +578,257 @@
       workflowResults.hidden = false;
     }
 
+    function renderApprovalPanel(payload) {
+
+      const panel = document.querySelector("#approval-panel");
+
+      const approvalRequired =
+          payload.status === "awaiting_approval";
+
+      if (!approvalRequired) {
+          panel.hidden = true;
+          return;
+      }
+
+      panel.hidden = false;
+
+      panel.innerHTML = `
+          <h3>
+              Review: ${payload.current_stage}
+          </h3>
+
+          <p>
+              Approve this artefact before continuing.
+          </p>
+
+          <div class="approval-actions">
+              <button
+                  id="approve-btn"
+                  class="approve-btn">
+                  Approve
+              </button>
+
+              <button
+                  id="regenerate-btn"
+                  class="regenerate-btn">
+                  Regenerate
+              </button>
+
+              <button
+                  id="reject-btn"
+                  class="reject-btn">
+                  Reject
+              </button>
+          </div>
+      `;
+
+      wireApprovalButtons(payload.run_id);
+    }
+
+    function wireApprovalButtons(runId) {
+      document
+          .querySelector("#approve-btn")
+          ?.addEventListener(
+              "click",
+              () => approveRun(runId)
+          );
+
+      document
+          .querySelector("#regenerate-btn")
+          ?.addEventListener(
+              "click",
+              () => regenerateRun(runId)
+          );
+
+      document
+          .querySelector("#reject-btn")
+          ?.addEventListener(
+              "click",
+              () => rejectRun(runId)
+          );
+    }
+
+    function renderWorkflowCompletion(payload) {
+        const panel = document.getElementById(
+            "workflow-completion-panel"
+        );
+
+        if (!panel) {
+            return;
+        }
+
+        if (payload.status !== "completed") {
+            panel.classList.add("hidden");
+            panel.innerHTML = "";
+            return;
+        }
+
+        panel.classList.remove("hidden");
+
+        panel.innerHTML = `
+            <div class="workflow-completion-title">
+                ✅ Workflow Completed
+            </div>
+
+            <div class="workflow-completion-message">
+                ${
+                    payload.completion_message ??
+                    "The workflow has completed successfully. Please review and merge the Pull Request before starting another task."
+                }
+            </div>
+
+            <div class="workflow-completion-grid">
+
+                ${
+                    payload.pr_url
+                        ? `
+                        <div class="workflow-completion-item">
+                            <div class="workflow-completion-label">
+                                Pull Request
+                            </div>
+
+                            <a
+                                href="${payload.pr_url}"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                class="workflow-completion-link"
+                            >
+                                Open Pull Request ↗
+                            </a>
+                        </div>
+                        `
+                        : ""
+                }
+
+                ${
+                    payload.branch_name
+                        ? `
+                        <div class="workflow-completion-item">
+                            <div class="workflow-completion-label">
+                                Branch
+                            </div>
+
+                            <div>
+                                ${payload.branch_name}
+                            </div>
+                        </div>
+                        `
+                        : ""
+                }
+
+                ${
+                    payload.commit_sha
+                        ? `
+                        <div class="workflow-completion-item">
+                            <div class="workflow-completion-label">
+                                Commit
+                            </div>
+
+                            <div>
+                                ${payload.commit_sha}
+                            </div>
+                        </div>
+                        `
+                        : ""
+                }
+
+            </div>
+        `;
+    }
+
+    async function approveRun(runId) {
+        const response =
+          await fetch(
+            `/api/v1/workflows/${runId}/approve`,
+            {
+              method: "POST"
+            }
+          );
+
+        const payload =
+          await response.json();
+
+          renderWorkflowCompletion(payload);
+          
+          renderWorkflow(
+          payload.stages,
+          payload.status
+        );
+
+        renderApprovalPanel(payload);
+      }
+      
+    async function regenerateRun(runId) {
+      const response =
+          await fetch(
+              `/api/v1/workflows/${runId}/regenerate`,
+              {
+                  method: "POST"
+              }
+          );
+
+      const payload =
+          await response.json();
+
+      if (!response.ok) {
+          throw new Error(
+              payload.detail ||
+              "Unable to regenerate."
+          );
+      }
+
+      renderWorkflow(
+          payload.stages,
+          payload.status
+      );
+
+      renderApprovalPanel(payload);
+    }   
+
+    async function rejectRun(runId) {
+
+      const feedback =
+          prompt(
+              "Enter rejection feedback"
+          );
+
+      if (!feedback) {
+          return;
+      }
+
+      const response =
+          await fetch(
+              `/api/v1/workflows/${runId}/reject`,
+              {
+                  method: "POST",
+                  headers: {
+                      "Content-Type":
+                          "application/json"
+                  },
+                  body: JSON.stringify({
+                      feedback
+                  })
+              }
+          );
+
+      const payload =
+          await response.json();
+
+      if (!response.ok) {
+          throw new Error(
+              payload.detail ||
+              "Unable to reject workflow."
+          );
+      }
+
+      renderWorkflow(
+          payload.stages,
+          payload.status
+      );
+
+      renderApprovalPanel(payload);
+    }
+
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (!form.reportValidity()) return;
@@ -558,7 +886,7 @@
       results.hidden = true;
       workflowResults.hidden = true;
       try {
-        const response = await fetch("/api/v1/workflows/run", {
+        const response = await fetch("/api/v1/workflows/start", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -570,6 +898,7 @@
         if (!response.ok) throw new Error(payload.detail || "Unable to run the delivery workflow.");
         renderAssessment(payload);
         renderWorkflow(payload.stages, payload.status);
+        renderApprovalPanel(payload);
         workflowResults.scrollIntoView({ behavior: "smooth", block: "start" });
       } catch (error) {
         message.textContent = error instanceof Error ? error.message : "Unable to run the delivery workflow.";

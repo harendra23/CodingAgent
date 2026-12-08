@@ -103,6 +103,7 @@ class WorkflowTrace:
         step_name: str,
         status: str,
         error: BaseException | None = None,
+        info: str | None = None,
     ) -> None:
         error_type = type(error).__name__ if error is not None else None
         error_description = _redact(str(error)) if error is not None else None
@@ -118,5 +119,6 @@ class WorkflowTrace:
                 "workflow_status": status,
                 "workflow_error_type": error_type,
                 "workflow_error_description": error_description,
-            },
+                "workflow_info": info,
+            }, 
         )

@@ -21,11 +21,20 @@ _SKIP_DIRECTORIES = {
     "build",
 }
 _SKIP_SUFFIXES = {".lock", ".pem", ".key", ".p12", ".pfx"}
-_SENSITIVE_NAME_MARKERS = ("credential", "secret", "token", "id_rsa", "id_ed25519")
+_SENSITIVE_NAME_MARKERS = ("credential", "secret", "id_rsa", "id_ed25519")
 _MAX_FILE_SIZE = 32_000
 _MAX_CONTEXT_CHARS = 100_000
 _MAX_FILES = 80
-
+# _SENSITIVE_FILENAMES = {
+#     ".env",
+#     ".env.local",
+#     ".env.development",
+#     ".env.production",
+#     "secrets.json",
+#     "credentials.json",
+#     "id_rsa",
+#     "id_ed25519",
+# }
 
 class RepositoryPatchError(ValueError):
     pass
@@ -167,7 +176,41 @@ def apply_unified_diff(repository_path: Path, unified_diff: str) -> list[str]:
             raise ValueError("Generated patch did not identify any changed files")
 
         for relative_path in changed_paths:
+            print(f"VALIDATING PATH: [{relative_path}]")
             path = PurePosixPath(relative_path)
+            # if path.is_absolute():
+            #     raise ValueError(f"ABSOLUTE PATH: {relative_path}")
+
+            # if "\\" in relative_path:
+            #     raise ValueError(f"BACKSLASH PATH: {relative_path}")
+
+            # if any(":" in part for part in path.parts):
+            #     raise ValueError(f"COLON PATH: {relative_path}")
+
+            # if not path.parts:
+            #     raise ValueError(f"EMPTY PATH: {relative_path}")
+
+            # if any(part in {"..", ".git"} for part in path.parts):
+            #     raise ValueError(f"TRAVERSAL PATH: {relative_path}")
+
+            # if path.name.lower().startswith(".env"):
+            #     raise ValueError(f"ENV FILE: {relative_path}")
+
+            # if any(
+            #     marker in path.name.lower()
+            #     for marker in _SENSITIVE_NAME_MARKERS
+            # ):
+            #     raise ValueError(
+            #         f"SENSITIVE FILE: {relative_path}"
+            #     )
+
+            # if path.suffix.lower() in _SKIP_SUFFIXES:
+            #     raise ValueError(
+            #         f"BLOCKED SUFFIX: {relative_path}"
+            #     )
+
+            # print("PATCH PATH:", path)
+
             if (
                 path.is_absolute()
                 or "\\" in relative_path

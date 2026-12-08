@@ -14,6 +14,7 @@ from ai_dev_agent.application.dtos.requirements_validation import (
 from ai_dev_agent.config import Settings
 from ai_dev_agent.infrastructure.confluence.client import ConfluenceClient
 from ai_dev_agent.infrastructure.jira.client import JiraClient
+from ai_dev_agent.infrastructure.llm.provider_factory import create_chat_model
 
 
 class RequirementSourceError(Exception):
@@ -130,7 +131,7 @@ class RequirementsValidationService:
             issue = await asyncio.to_thread(self._jira.get_item, issue_key)
         except Exception as error:
             raise RequirementSourceError("Unable to retrieve the Jira issue") from error
-
+        
         try:
             async with ConfluenceClient.from_settings(self._settings) as confluence:
                 page = await confluence.get_page(page_id)
@@ -139,7 +140,7 @@ class RequirementsValidationService:
 
         jira_content = _jira_text(issue)
         confluence_content = _confluence_text(page)
-        if not jira_content or not confluence_content:
+        if not jira_content or not confluence_content: 
             raise ValueError(
                 "The Jira issue or Confluence page contains no readable requirement text"
             )
@@ -168,6 +169,7 @@ class RequirementsValidationService:
                 )
             ),
         ]
+        
         result = await self._model.ainvoke(messages)
         analysis = AlignmentAnalysis.model_validate(result)
         weighted_score = _weighted_alignment_score(analysis.category_scores)

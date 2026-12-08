@@ -4,14 +4,26 @@ from fastapi.testclient import TestClient
 
 from ai_dev_agent.api.main import app
 from ai_dev_agent.api.routes.agent import get_agent_service
-from ai_dev_agent.api.routes.requirements import get_requirements_service
-from ai_dev_agent.api.routes.workflow import get_validation_repository, get_workflow_service
+from ai_dev_agent.api.routes.requirements import (
+    get_requirements_service,
+)
+from ai_dev_agent.api.routes.requirements import (
+    get_validation_repository as get_requirements_validation_repository,
+)
+from ai_dev_agent.api.routes.workflow import (
+    get_validation_repository as get_workflow_validation_repository,
+)
+from ai_dev_agent.api.routes.workflow import (
+    get_workflow_service,
+)
 from ai_dev_agent.application.dtos.agent_workflow import WorkflowStage
 from ai_dev_agent.application.dtos.requirements_validation import (
     RequirementsAssessment,
     StoredRequirementValidation,
 )
-from ai_dev_agent.application.services.agent_workflow_service import WorkflowExecutionError
+from ai_dev_agent.application.services.agent_workflow_service_operations import (
+    WorkflowExecutionError,
+)
 
 
 class StubAgentService:
@@ -90,30 +102,100 @@ class StubValidationRepository:
 
 
 class StubWorkflowService:
-    async def run(
+    async def start(
         self,
         validation: StoredRequirementValidation,
         repository_url: str,
     ) -> dict[str, object]:
         return {
-            "status": "completed",
+            "run_id": "b7ed2117-4e42-4bc2-9644-643af21d69a8",
             "validation_id": validation.validation_id,
             "jira_issue_key": validation.jira_issue_key,
             "confluence_page_id": validation.confluence_page_id,
             "assessment": validation.assessment,
+            "current_stage": "technical_specification",
+            "status": "awaiting_approval",
             "stages": [
                 WorkflowStage(
                     id="requirement_validation",
                     name="Requirement Validation",
                     status="completed",
                     output=validation.assessment.model_dump_json(),
-                )
+                ),
+                WorkflowStage(
+                    id="technical_specification",
+                    name="Technical Specification",
+                    status="pending",
+                    approval_status="pending",
+                    output="Technical specification draft",
+                ),
+            ],
+        }
+
+    async def approve(self, run_id: UUID) -> dict[str, object]:
+        return {
+            "run_id": str(run_id),
+            "current_stage": "task_breakdown",
+            "status": "awaiting_approval",
+            "approval_required": True,
+            "stages": [
+                WorkflowStage(
+                    id="technical_specification",
+                    name="Technical Specification",
+                    status="completed",
+                    approval_status="approved",
+                    output="Technical specification draft",
+                ),
+                WorkflowStage(
+                    id="task_breakdown",
+                    name="Task Breakdown",
+                    status="pending",
+                    approval_status="pending",
+                    output="Task breakdown draft",
+                ),
+            ],
+        }
+
+    async def regenerate(self, run_id: UUID) -> dict[str, object]:
+        return {
+            "run_id": str(run_id),
+            "validation_id": UUID("4ed21177-4e42-4bc2-9644-643af21d69a8"),
+            "jira_issue_key": "PROJ-123",
+            "confluence_page_id": "456789",
+            "assessment": StubRequirementsService().assessment,
+            "current_stage": "technical_specification",
+            "status": "awaiting_approval",
+            "stages": [
+                WorkflowStage(
+                    id="technical_specification",
+                    name="Technical Specification",
+                    status="pending",
+                    approval_status="pending",
+                    output="Regenerated technical specification",
+                ),
+            ],
+        }
+
+    async def reject(self, run_id: UUID, feedback: str) -> dict[str, object]:
+        return {
+            "run_id": str(run_id),
+            "current_stage": "technical_specification",
+            "status": "rejected",
+            "approval_required": False,
+            "stages": [
+                WorkflowStage(
+                    id="technical_specification",
+                    name="Technical Specification",
+                    status="blocked",
+                    approval_status="rejected",
+                    output=f"Rejected: {feedback}",
+                ),
             ],
         }
 
 
 class FailingWorkflowService:
-    async def run(
+    async def start(
         self,
         validation: StoredRequirementValidation,
         repository_url: str,
@@ -159,7 +241,7 @@ def test_requirement_validation_endpoint_returns_structured_findings() -> None:
     service = StubRequirementsService()
     repository = StubValidationRepository()
     app.dependency_overrides[get_requirements_service] = lambda: service
-    app.dependency_overrides[get_validation_repository] = lambda: repository
+    app.dependency_overrides[get_requirements_validation_repository] = lambda: repository
     try:
         with TestClient(app) as client:
             response = client.post(
@@ -179,7 +261,7 @@ def test_requirement_validation_endpoint_returns_structured_findings() -> None:
     assert assessment["ignored_differences"] == ["Different wording for the same user action"]
 
 
-def test_workflow_endpoint_returns_ordered_stage_results() -> None:
+def test_workflow_start_endpoint_returns_awaiting_approval() -> None:
     repository = StubValidationRepository()
     assessment = StubRequirementsService().assessment
     validation_id = UUID("4ed21177-4e42-4bc2-9644-643af21d69a8")
@@ -192,11 +274,11 @@ def test_workflow_endpoint_returns_ordered_stage_results() -> None:
         confluence_content="stored Confluence source",
     )
     app.dependency_overrides[get_workflow_service] = StubWorkflowService
-    app.dependency_overrides[get_validation_repository] = lambda: repository
+    app.dependency_overrides[get_workflow_validation_repository] = lambda: repository
     try:
         with TestClient(app) as client:
             response = client.post(
-                "/api/v1/workflows/run",
+                "/api/v1/workflows/start",
                 json={
                     "validation_id": str(validation_id),
                     "repository_url": "https://github.com/acme/example",
@@ -207,8 +289,10 @@ def test_workflow_endpoint_returns_ordered_stage_results() -> None:
 
     assert response.status_code == 200
     assert response.json()["validation_id"] == str(validation_id)
-    assert response.json()["status"] == "completed"
-    assert response.json()["stages"][0]["id"] == "requirement_validation"
+    assert response.json()["run_id"] == "b7ed2117-4e42-4bc2-9644-643af21d69a8"
+    assert response.json()["status"] == "awaiting_approval"
+    assert response.json()["current_stage"] == "technical_specification"
+    assert response.json()["stages"][1]["id"] == "technical_specification"
 
 
 def test_workflow_endpoint_returns_safe_stage_failure_detail() -> None:
@@ -223,11 +307,11 @@ def test_workflow_endpoint_returns_safe_stage_failure_detail() -> None:
         confluence_content="stored Confluence source",
     )
     app.dependency_overrides[get_workflow_service] = FailingWorkflowService
-    app.dependency_overrides[get_validation_repository] = lambda: repository
+    app.dependency_overrides[get_workflow_validation_repository] = lambda: repository
     try:
         with TestClient(app) as client:
             response = client.post(
-                "/api/v1/workflows/run",
+                "/api/v1/workflows/start",
                 json={
                     "validation_id": str(validation_id),
                     "repository_url": "https://github.com/acme/example",
@@ -237,4 +321,40 @@ def test_workflow_endpoint_returns_safe_stage_failure_detail() -> None:
         app.dependency_overrides.clear()
 
     assert response.status_code == 502
-    assert response.json()["detail"].startswith("Repository Impact Analysis failed:")
+    assert response.json()["detail"].startswith("WorkflowExecutionError:")
+    assert "Repository Impact Analysis failed:" in response.json()["detail"]
+
+
+def test_workflow_approve_endpoint_resumes_at_next_approval_gate() -> None:
+    run_id = UUID("b7ed2117-4e42-4bc2-9644-643af21d69a8")
+    app.dependency_overrides[get_workflow_service] = StubWorkflowService
+    try:
+        with TestClient(app) as client:
+            response = client.post(f"/api/v1/workflows/{run_id}/approve")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json()["run_id"] == str(run_id)
+    assert response.json()["status"] == "awaiting_approval"
+    assert response.json()["current_stage"] == "task_breakdown"
+    assert response.json()["approval_required"] is True
+    assert response.json()["stages"][0]["approval_status"] == "approved"
+
+
+def test_workflow_reject_endpoint_records_feedback() -> None:
+    run_id = UUID("b7ed2117-4e42-4bc2-9644-643af21d69a8")
+    app.dependency_overrides[get_workflow_service] = StubWorkflowService
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                f"/api/v1/workflows/{run_id}/reject",
+                json={"feedback": "Requirements are too broad"},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json()["run_id"] == str(run_id)
+    assert response.json()["status"] == "rejected"
+    assert response.json()["approval_required"] is False

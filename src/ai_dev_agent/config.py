@@ -24,6 +24,13 @@ class Settings(BaseSettings):
     confluence_email: str | None = None
     confluence_api_token: str | None = None
 
+    # Git
+    git_default_branch: str = "main"
+    git_branch_prefix: str = "feature"
+    git_user_name: str | None = None
+    git_user_email: str | None = None
+
+
     @property
     def effective_llm_model(self) -> str:
         if self.llm_model:

@@ -1,3 +1,4 @@
+from enum import StrEnum
 import re
 from typing import Literal
 from uuid import UUID
@@ -34,9 +35,13 @@ class AgentWorkflowRequest(BaseModel):
         return value.strip().rstrip("/")
 
 
+class GeneratedFile(BaseModel):
+    path: str
+    content: str
+
 class CodeGenerationDraft(BaseModel):
     summary: str
-    unified_diff: str = ""
+    files: list[GeneratedFile] = Field(default_factory=list)
 
 
 class WorkflowArtifactSection(BaseModel):
@@ -59,19 +64,92 @@ class WorkflowArtifact(BaseModel):
     traceability_rows: list[TraceabilityRow] = Field(default_factory=list)
 
 
-class WorkflowStage(BaseModel):
+class WorkflowStage(BaseModel): 
     id: str
     name: str
-    status: Literal["completed", "blocked", "skipped"]
+    status: Literal[
+        "pending",
+        "completed",
+        "blocked",
+        "skipped"
+    ]
+    approval_status: str = "pending"
     output: str | None = None
     artifact: WorkflowArtifact | None = None
     code_diff: str | None = None
 
+class WorkflowStageType(StrEnum):
+    TECHNICAL_SPECIFICATION = (
+        "technical_specification"
+    )
+
+    TASK_BREAKDOWN = (
+        "task_breakdown"
+    )
+
+    CODE_GENERATION = (
+        "code_generation"
+    )
+
+    UNIT_TESTS = "unit_tests"
+
+    GIT_BRANCH = "git_branch"
+    GIT_COMMIT = "git_commit"
+    GIT_PUSH = "git_push"
+
+    PULL_REQUEST = "pull_request"
+
+    COMPLETED = "completed"
 
 class AgentWorkflowResponse(BaseModel):
+    run_id: UUID
     validation_id: UUID
     jira_issue_key: str
     confluence_page_id: str
-    status: Literal["completed", "blocked"]
+    current_stage: str
+    status: Literal["awaiting_approval",
+        "completed",
+        "blocked",
+        "rejected",
+        "running",
+        "skipped",
+        "failed",
+        "pending",
+        "in_progress",
+        "technical_specification",
+        "task_breakdown",
+        "code_generation",
+        "approval_required",
+        "awaiting_feedback",
+        "awaiting_review",
+        "awaiting_merge",
+        "awaiting_deployment",
+        "awaiting_testing",
+        "awaiting_verification",
+        "awaiting_documentation",
+        "awaiting_release",
+        "awaiting_signoff",
+        "awaiting_validation",
+        "awaiting_confirmation",
+        "awaiting_completion",
+        "awaiting_finalization",
+        "awaiting_closure",
+        "awaiting_approval_from_stakeholders",
+        "awaiting_approval_from_team_lead",
+        "approved"]
     assessment: RequirementsAssessment
     stages: list[WorkflowStage]
+
+class RejectWorkflowRequest(BaseModel):
+    feedback: str
+
+class WorkflowActionResponse(BaseModel):
+    run_id: UUID
+    current_stage: str
+    status: str
+    approval_required: bool
+    stages: list[WorkflowStage]
+    branch_name: str | None = None
+    commit_sha: str | None = None
+    pr_url: str | None = None
+    completion_message: str | None = None    

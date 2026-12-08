@@ -4,6 +4,22 @@ from ai_dev_agent.config import Settings
 
 
 def create_chat_model(settings: Settings) -> BaseChatModel:
+    
+    # Local LLM override
+    print("LLM Provider:", settings.llm_provider)
+    # if settings.llm_provider == "ollama":
+    #     from langchain_ollama import ChatOllama
+    #     return ChatOllama(
+    #                 model=getattr(
+    #                     settings,
+    #                     "local_llm_model",
+    #                     "qwen2.5-coder:7b",
+    #                     ),
+    #                 temperature=0,
+    #                 num_ctx=8192,  # Prevent huge default memory allocation
+    #                 num_predict=2048,  # Cap output tokens so it can't hang in an infinite loop
+    #             )
+
     if settings.llm_provider == "openai":
         if not settings.openai_api_key:
             raise ValueError("OPENAI_API_KEY is required when LLM_PROVIDER=openai")

@@ -1,0 +1,939 @@
+{
+    "run_id": "71d99602-e502-48c2-bc28-d8ca4c74f18e",
+    "current_stage": "code_generation",
+    "status": "completed",
+    "approval_required": false,
+    "stages": [
+        {
+            "id": "repository_impact_analysis",
+            "name": "Repository Impact Analysis",
+            "status": "completed",
+            "approval_status": "pending",
+            "output": "Repository Impact Analysis for FR-003 Edit Order (KAN-4, Confluence 98450): The OrderApi project uses ASP.NET Core 8 with Entity Framework Core and PostgreSQL via OrderDbContext and OrdersController, but currently lacks a PUT /api/orders/{id} endpoint, an Order Status field, a ModifiedDate field, EF Core migrations for those columns, JWT authentication middleware, and any automated test project. Existing files should be modified for the API controller, Order model, and EF Core migrations, while adding a request DTO and a new unit test project.",
+            "artifact": {
+                "summary": "Repository Impact Analysis for FR-003 Edit Order (KAN-4, Confluence 98450): The OrderApi project uses ASP.NET Core 8 with Entity Framework Core and PostgreSQL via OrderDbContext and OrdersController, but currently lacks a PUT /api/orders/{id} endpoint, an Order Status field, a ModifiedDate field, EF Core migrations for those columns, JWT authentication middleware, and any automated test project. Existing files should be modified for the API controller, Order model, and EF Core migrations, while adding a request DTO and a new unit test project.",
+                "sections": [
+                    {
+                        "heading": "Existing Implementation and Relevant Files",
+                        "summary": "Review of the current codebase in OrderApi and OrderUI relevant to FR-003.",
+                        "items": [
+                            "OrderApi/Controllers/OrdersController.cs implements GET /api/orders, POST /api/orders, and DELETE /api/orders/{id} using injected OrderDbContext, but has no PUT endpoint and no [Authorize] attribute.",
+                            "OrderApi/Models/Order.cs defines Id, CustomerName, ProductName, Quantity, UnitPrice, TotalAmount, and CreatedDate, but lacks Status and ModifiedDate properties required by FR-003 and AC3/AC4.",
+                            "OrderApi/Data/OrderDbContext.cs exposes DbSet<Order> Orders mapped to PostgreSQL.",
+                            "OrderApi/Migrations/20261103105021_InitialCreate.cs and OrderApi/Migrations/OrderDbContextModelSnapshot.cs define the Orders table schema without Status or ModifiedDate columns.",
+                            "OrderApi/Program.cs configures AddControllersWithViews, AddDbContext with Npgsql, CORS, MapControllers, and automatic db.Database.Migrate() on startup, without JWT authentication or authorization middleware.",
+                            "OrderApi/Repositories/OrderRepository.cs contains an unused static in-memory list of Order objects and is not referenced by OrdersController.",
+                            "OrderUI/Views/Home/Index.cshtml provides UI controls for listing, creating, and deleting orders, with no edit workflow implemented."
+                        ]
+                    },
+                    {
+                        "heading": "Reuse Opportunities and Modification Strategy",
+                        "summary": "Recommendations on modifying existing files versus creating new files based on the snapshot.",
+                        "items": [
+                            "Modify OrderApi/Controllers/OrdersController.cs to add the UpdateOrder action ([HttpPut(\"{id}\")]) reusing the existing _context (OrderDbContext) injection and NotFound() pattern from DeleteOrder.",
+                            "Modify OrderApi/Models/Order.cs to add Status (defaulting to New so newly created orders satisfy status checks) and nullable DateTime? ModifiedDate.",
+                            "Add a new request DTO file (e.g., OrderApi/Models/UpdateOrderRequest.cs) rather than reusing the Order entity directly in PUT /api/orders/{id}, preventing over-posting of Id, CreatedDate, or Status when the API contract body specifies { \"quantity\": 5 } (and optionally updatable fields if specified).",
+                            "Add a new EF Core migration under OrderApi/Migrations/ and update OrderApi/Migrations/OrderDbContextModelSnapshot.cs so db.Database.Migrate() in Program.cs applies Status and ModifiedDate columns to PostgreSQL.",
+                            "Do not modify OrderApi/Repositories/OrderRepository.cs since it is dead code bypassed by EF Core persistence in OrdersController.",
+                            "Add a new test project (e.g., OrderApi.Tests/) because no test project exists in the repository snapshot."
+                        ]
+                    },
+                    {
+                        "heading": "Affected Modules and Required Changes",
+                        "summary": "Modules directly or indirectly affected by implementing FR-003 (KAN-4).",
+                        "items": [
+                            "OrderApi/Models/Order.cs: Add Status (string, default New) and ModifiedDate (DateTime?) properties.",
+                            "OrderApi/Models/UpdateOrderRequest.cs (new file): Define PUT /api/orders/{id} payload contract accepting quantity (with validation such as Quantity > 0).",
+                            "OrderApi/Controllers/OrdersController.cs: Implement [HttpPut(\"{id}\")] returning 404 NotFound when order does not exist (AC2), rejecting updates when Status is not New or is Completed (AC4 / FR-003 business rule), updating Quantity and ModifiedDate = DateTime.UtcNow (AC1, AC3), saving via OrderDbContext, and returning the updated order.",
+                            "OrderApi/Migrations/ (new migration + OrderDbContextModelSnapshot.cs): Add Status and ModifiedDate columns to the Orders table.",
+                            "OrderApi/Program.cs and OrderApi/Controllers/OrdersController.cs (cross-cutting dependency): Authentication (JWT) referenced by FR-003 ('Authenticated users') and FR-001 is not yet present in Program.cs or OrderApi.csproj.",
+                            "OrderUI/Views/Home/Index.cshtml (optional/out-of-scope check): Currently only calls GET, POST, and DELETE; no edit UI is requested in KAN-4 API contract."
+                        ]
+                    },
+                    {
+                        "heading": "Risks, Gaps, and Snapshot Limitations",
+                        "summary": "Identified technical risks, requirement ambiguities, and snapshot boundaries.",
+                        "items": [
+                            "Missing Status lifecycle implementation: Order.cs currently has no Status property and CreateOrder does not initialize Status to New, so existing database rows and new orders require a default value of New during migration and creation for FR-003 and AC4 to function.",
+                            "Missing Authentication/Authorization: Neither OrderApi/Program.cs nor OrderApi.csproj configures JWT bearer authentication (FR-001). Adding [Authorize] without JWT configuration in Program.cs would break endpoint invocation unless FR-001 is implemented or auth is coordinated.",
+                            "HTTP status code for non-New/Completed order rejection (AC4): FR-003 states 'Completed orders cannot be modified' and 'while its status remains New' without specifying 400 BadRequest vs 409 Conflict.",
+                            "Mutable fields ambiguity: KAN-4 API contract body example only shows { \"quantity\": 5 }, leaving unclear whether CustomerName, ProductName, or UnitPrice may also be updated via PUT /api/orders/{id}.",
+                            "Unused OrderRepository.cs and hard-coded connection credentials in OrderApi/appsettings.json pose maintainability and security risks outside FR-003 scope (appsettings.json must not be modified).",
+                            "Snapshot limitations: .gitignore excludes appsettings.Development.json, bin/, and obj/. No solution file (.sln) or automated test suite was present in the provided repository snapshot."
+                        ]
+                    },
+                    {
+                        "heading": "Testing Impact",
+                        "summary": "Current test coverage and recommended test additions for FR-003.",
+                        "items": [
+                            "No unit or integration test project exists in the repository snapshot.",
+                            "A new xUnit/NUnit test project (e.g., OrderApi.Tests) using EF Core InMemory or mocked/test DbContext is needed to cover AC1 (successful update), AC2 (404 when ID not found), AC3 (ModifiedDate updated to current UTC timestamp), AC4 (rejection when order status is Completed or non-New), and quantity validation."
+                        ]
+                    }
+                ],
+                "mermaid_diagram": null,
+                "traceability_rows": [
+                    {
+                        "requirement": "FR-003 / KAN-4 Business Rule: Authenticated users may update an order while its status remains New",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs (missing PUT endpoint and [Authorize]); OrderApi/Models/Order.cs (missing Status); OrderApi/Program.cs (missing JWT auth middleware FR-001 dependency).",
+                        "verification": "Draft unit tests verifying update succeeds when Status is New and fails when unauthenticated or when Status is not New.",
+                        "status": "Gap Identified - Not Implemented"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC1: Existing order updated successfully via PUT /api/orders/{id} with JSON body { quantity }",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs (add [HttpPut(\"{id}\")]); OrderApi/Models/UpdateOrderRequest.cs (new DTO); OrderApi/Data/OrderDbContext.cs (reuse Orders DbSet).",
+                        "verification": "Draft unit test calling UpdateOrder with valid order ID and quantity, asserting updated quantity persisted in OrderDbContext.",
+                        "status": "Gap Identified - Not Implemented"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC2: 404 returned if order not found",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs (lookup by id in OrderDbContext, return NotFound() matching existing DeleteOrder pattern).",
+                        "verification": "Draft unit test calling UpdateOrder with non-existent Guid and asserting NotFoundResult (HTTP 404).",
+                        "status": "Gap Identified - Not Implemented"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC3: ModifiedDate updated",
+                        "implementation": "OrderApi/Models/Order.cs (add DateTime? ModifiedDate); OrderApi/Migrations/ (new EF Core migration); OrderApi/Controllers/OrdersController.cs (set ModifiedDate = DateTime.UtcNow).",
+                        "verification": "Draft unit test asserting ModifiedDate is populated/updated on PUT while CreatedDate remains unchanged.",
+                        "status": "Gap Identified - Not Implemented"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC4: Completed orders cannot be modified",
+                        "implementation": "OrderApi/Models/Order.cs (add Status property); OrderApi/Migrations/ (new EF Core migration); OrderApi/Controllers/OrdersController.cs (guard rejecting non-New / Completed orders).",
+                        "verification": "Draft unit test with an order having Status = Completed asserting PUT is rejected (400/409) and entity values remain unchanged.",
+                        "status": "Gap Identified - Not Implemented"
+                    }
+                ]
+            },
+            "code_diff": null
+        },
+        {
+            "id": "technical_specification",
+            "name": "Technical Specification",
+            "status": "completed",
+            "approval_status": "approved",
+            "output": "Technical Specification for FR-003 Edit Order (Jira KAN-4, Confluence page 98450): Defines the PUT /api/orders/{id} endpoint in OrderApi to allow authenticated users to update the quantity of an existing order while its status remains New, updating ModifiedDate and rejecting missing or completed/non-New orders.",
+            "artifact": {
+                "summary": "Technical Specification for FR-003 Edit Order (Jira KAN-4, Confluence page 98450): Defines the PUT /api/orders/{id} endpoint in OrderApi to allow authenticated users to update the quantity of an existing order while its status remains New, updating ModifiedDate and rejecting missing or completed/non-New orders.",
+                "sections": [
+                    {
+                        "heading": "Scope",
+                        "summary": "In-scope backend API, data model, and schema changes for FR-003 (KAN-4) in OrderApi, plus explicit exclusions.",
+                        "items": [
+                            "In scope: Add PUT /api/orders/{id} action to OrderApi/Controllers/OrdersController.cs backed by OrderDbContext.",
+                            "In scope: Add Status (defaulting to New) and nullable ModifiedDate properties to OrderApi/Models/Order.cs.",
+                            "In scope: Add UpdateOrderRequest DTO (e.g., OrderApi/Models/UpdateOrderRequest.cs) accepting quantity.",
+                            "In scope: Add an EF Core migration and update OrderDbContextModelSnapshot.cs under OrderApi/Migrations/ so db.Database.Migrate() adds Status and ModifiedDate columns to PostgreSQL.",
+                            "In scope: Draft unit tests in a new test project (e.g., OrderApi.Tests/) covering AC1 through AC4 and quantity validation.",
+                            "Out of scope: OrderUI/Views/Home/Index.cshtml edit UI changes (not requested by KAN-4), FR-001 JWT authentication implementation in Program.cs (cross-cutting dependency), OrderApi/Repositories/OrderRepository.cs (unused dead code), OrderApi/appsettings.json modifications, and unrelated requirements FR-002, FR-004, and FR-005."
+                        ]
+                    },
+                    {
+                        "heading": "Behavior",
+                        "summary": "End-to-end request processing behavior for updating an existing order via PUT /api/orders/{id}.",
+                        "items": [
+                            "Endpoint authorization: FR-003 specifies authenticated users may update an order; endpoint access requires authentication once FR-001 JWT middleware is configured in OrderApi/Program.cs.",
+                            "Order lookup: OrdersController looks up the target Order record by route parameter id in OrderDbContext.",
+                            "Missing order handling (AC2): If no matching order exists, return HTTP 404 NotFound matching the existing DeleteOrder pattern.",
+                            "Status guard (FR-003 business rule and AC4): Verify the existing order Status is New and not Completed. If the order is Completed or otherwise not in New status, reject the modification without persisting changes.",
+                            "Order update (AC1 and AC3): Update Quantity from the validated request payload, set ModifiedDate to DateTime.UtcNow, preserve CreatedDate and Status, persist changes via OrderDbContext, and return the updated order response."
+                        ]
+                    },
+                    {
+                        "heading": "Acceptance Criteria",
+                        "summary": "Traceable acceptance criteria from KAN-4 and Confluence FR-003 (page 98450).",
+                        "items": [
+                            "AC1 (FR-003 / KAN-4): Existing order updated successfully when a valid PUT /api/orders/{id} request is submitted for an order with Status = New.",
+                            "AC2 (FR-003 / KAN-4): HTTP 404 returned if the requested order id is not found.",
+                            "AC3 (FR-003 / KAN-4): ModifiedDate is updated to the current UTC timestamp upon successful order update.",
+                            "AC4 (FR-003 / KAN-4): Completed orders (and orders whose status is no longer New) cannot be modified."
+                        ]
+                    },
+                    {
+                        "heading": "Data and API Contracts",
+                        "summary": "HTTP endpoint contract, request DTO, and Order entity/database schema additions.",
+                        "items": [
+                            "HTTP Endpoint: PUT /api/orders/{id} with route parameter id matching Order.Id (Guid, consistent with existing DeleteOrder route in OrdersController.cs).",
+                            "Request Content-Type and Body (KAN-4 / FR-003): JSON payload { \"quantity\": 5 } mapped to UpdateOrderRequest DTO to prevent over-posting of Id, CreatedDate, or Status.",
+                            "Order Entity Additions (OrderApi/Models/Order.cs): Add Status (string, initialized to New for new orders and existing migrated rows) and ModifiedDate (DateTime?, null until first update).",
+                            "Database Schema (OrderApi/Migrations/): New EF Core migration adding Status and ModifiedDate columns to the Orders table in PostgreSQL.",
+                            "Response Contract: Returns HTTP 200 OK (or standard 2xx with updated Order JSON) on success, HTTP 404 Not Found when order does not exist, and 4xx error on invalid payload or disallowed status."
+                        ]
+                    },
+                    {
+                        "heading": "Constraints",
+                        "summary": "Technical, architectural, and repository boundary constraints identified during impact analysis.",
+                        "items": [
+                            "Technology Stack: ASP.NET Core 8 Web API with Entity Framework Core and Npgsql (PostgreSQL) via OrderDbContext; automatic migrations run via db.Database.Migrate() in Program.cs.",
+                            "Security & Configuration: Do not modify OrderApi/appsettings.json or environment/credential files; FR-001 JWT authentication is not yet implemented in OrderApi/Program.cs or OrderApi.csproj.",
+                            "Code Reuse: Reuse OrderDbContext injection and NotFound() handling in OrdersController.cs; do not integrate unused OrderApi/Repositories/OrderRepository.cs.",
+                            "Snapshot Limitations: Repository snapshot excludes appsettings.Development.json, bin/, and obj/, and contains no .sln file or existing automated test project."
+                        ]
+                    },
+                    {
+                        "heading": "Open Questions",
+                        "summary": "Unresolved specification ambiguities requiring confirmation before or during implementation review.",
+                        "items": [
+                            "HTTP Status Code for AC4: Should attempts to modify a Completed or non-New order return HTTP 400 Bad Request or HTTP 409 Conflict?",
+                            "Updatable Fields Scope: The KAN-4 API contract body only shows { \"quantity\": 5 }; confirm whether Quantity is the sole editable field or if CustomerName, ProductName, or UnitPrice can also be updated.",
+                            "TotalAmount Recalculation: Order.cs contains a TotalAmount property; confirm whether TotalAmount must be recalculated as Quantity * UnitPrice when Quantity is updated.",
+                            "Quantity Validation Rules: FR-002 specifies Quantity > 0 on creation; confirm whether PUT /api/orders/{id} should enforce Quantity > 0 and return HTTP 400 Bad Request when violated.",
+                            "Authentication Dependency (FR-001): Neither Program.cs nor OrderApi.csproj currently configures JWT bearer authentication; confirm whether [Authorize] should be applied now alongside FR-001 or deferred until JWT middleware is added so existing unauthenticated calls do not fail.",
+                            "Route Parameter & Existing Row Backfill: Confirm Order.Id type (Guid vs int) from existing OrdersController/Order.cs usage and confirm backfilling existing PostgreSQL Orders rows to Status = New during the EF Core migration."
+                        ]
+                    }
+                ],
+                "mermaid_diagram": null,
+                "traceability_rows": [
+                    {
+                        "requirement": "FR-003 / KAN-4 Business Rule: Authenticated users may update an order while its status remains New",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs (UpdateOrder with status == New guard and auth alignment), OrderApi/Models/Order.cs (Status property), OrderApi/Program.cs (FR-001 JWT dependency)",
+                        "verification": "Unit test verifying update succeeds when Status is New and is rejected when Status is not New or user is unauthenticated",
+                        "status": "Specified"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC1: Existing order updated successfully via PUT /api/orders/{id}",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs ([HttpPut(\"{id}\")] UpdateOrder), OrderApi/Models/UpdateOrderRequest.cs (quantity DTO), OrderApi/Data/OrderDbContext.cs",
+                        "verification": "Unit test submitting PUT payload with valid order id and quantity, verifying persisted Quantity update in OrderDbContext",
+                        "status": "Specified"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC2: 404 returned if order not found",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs (lookup by id returning NotFound())",
+                        "verification": "Unit test calling UpdateOrder with non-existent id and asserting NotFoundResult (HTTP 404)",
+                        "status": "Specified"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC3: ModifiedDate updated",
+                        "implementation": "OrderApi/Models/Order.cs (DateTime? ModifiedDate), OrderApi/Migrations/ (new migration), OrderApi/Controllers/OrdersController.cs (set ModifiedDate = DateTime.UtcNow)",
+                        "verification": "Unit test asserting ModifiedDate is populated/updated on PUT while CreatedDate remains unchanged",
+                        "status": "Specified"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC4: Completed orders cannot be modified",
+                        "implementation": "OrderApi/Models/Order.cs (Status), OrderApi/Migrations/ (new migration), OrderApi/Controllers/OrdersController.cs (reject non-New/Completed order updates)",
+                        "verification": "Unit test with order having Status = Completed asserting rejection response and unchanged Quantity/ModifiedDate",
+                        "status": "Specified"
+                    }
+                ]
+            },
+            "code_diff": null
+        },
+        {
+            "id": "architecture_design",
+            "name": "Architecture Design",
+            "status": "completed",
+            "approval_status": "pending",
+            "output": "Architecture Design for FR-003 Edit Order (Jira KAN-4, Confluence page 98450): Introduces the PUT /api/orders/{id} endpoint in the OrderApi ASP.NET Core 8 Web API container, extending the Order entity and PostgreSQL schema with Status and ModifiedDate, isolating input binding through an UpdateOrderRequest DTO, and enforcing New-only mutability and 404 handling via OrderDbContext while noting the cross-cutting FR-001 JWT authentication dependency.",
+            "artifact": {
+                "summary": "Architecture Design for FR-003 Edit Order (Jira KAN-4, Confluence page 98450): Introduces the PUT /api/orders/{id} endpoint in the OrderApi ASP.NET Core 8 Web API container, extending the Order entity and PostgreSQL schema with Status and ModifiedDate, isolating input binding through an UpdateOrderRequest DTO, and enforcing New-only mutability and 404 handling via OrderDbContext while noting the cross-cutting FR-001 JWT authentication dependency.",
+                "sections": [
+                    {
+                        "heading": "Components",
+                        "summary": "Target-system containers, components, and external systems involved in FR-003 (KAN-4).",
+                        "items": [
+                            "OrdersController (OrderApi/Controllers/OrdersController.cs): ASP.NET Core 8 API controller exposing the new [HttpPut(\"{id}\")] UpdateOrder action, validating request state, enforcing Status == New (AC4), returning HTTP 404 NotFound when the order is missing (AC2), updating Quantity and ModifiedDate (AC1, AC3), and persisting via OrderDbContext.",
+                            "UpdateOrderRequest DTO (OrderApi/Models/UpdateOrderRequest.cs - New): Dedicated request contract matching the KAN-4 JSON payload ({ \"quantity\": 5 }) to isolate API input from persistence entities and prevent over-posting of Id, CreatedDate, or Status.",
+                            "Order Entity Model (OrderApi/Models/Order.cs): EF Core domain entity extended with Status (string, defaulting to New) and ModifiedDate (DateTime?, nullable until first update) alongside existing Id, CustomerName, ProductName, Quantity, UnitPrice, TotalAmount, and CreatedDate.",
+                            "OrderDbContext (OrderApi/Data/OrderDbContext.cs): Existing Entity Framework Core data access component managing DbSet<Order> Orders against PostgreSQL using Npgsql.",
+                            "EF Core Migrations (OrderApi/Migrations/): New migration and updated OrderDbContextModelSnapshot.cs applied automatically on startup by db.Database.Migrate() in OrderApi/Program.cs to add Status and ModifiedDate columns to the Orders table.",
+                            "OrderApi Startup & Auth Pipeline (OrderApi/Program.cs): Hosts DI, CORS, Npgsql DbContext, and controller routing; serves as the integration point for the FR-001 JWT Bearer authentication middleware required for authenticated access.",
+                            "PostgreSQL Database (External System): Persistent relational store holding the Orders table.",
+                            "OrderApi.Tests (New Test Project): Draft unit test component (e.g., xUnit with EF Core InMemory or test DbContext) to verify AC1 through AC4 since no test project exists in the repository snapshot.",
+                            "Out-of-Scope Components: OrderUI/Views/Home/Index.cshtml (no edit UI requested in KAN-4), OrderApi/Repositories/OrderRepository.cs (unused in-memory dead code), and OrderApi/appsettings.json (excluded from modification)."
+                        ]
+                    },
+                    {
+                        "heading": "Decisions",
+                        "summary": "Key architectural decisions grounded in the repository impact analysis and technical specification.",
+                        "items": [
+                            "Reuse OrderDbContext in OrdersController: Inject and use the existing EF Core _context directly in UpdateOrder, consistent with GetOrders, CreateOrder, and DeleteOrder, rather than reviving unused OrderRepository.cs.",
+                            "Introduce UpdateOrderRequest DTO: Bind PUT /api/orders/{id} to a dedicated DTO instead of the Order entity to match the narrow { \"quantity\": 5 } contract and prevent over-posting of immutable or server-managed fields (Id, CreatedDate, Status).",
+                            "Persist Order Lifecycle State via Status and ModifiedDate: Add Status (initialized to New for newly created orders and backfilled for existing rows in the migration) and nullable DateTime? ModifiedDate (set to DateTime.UtcNow on update) on Order.cs to enforce FR-003 and AC3/AC4 at the persistence layer.",
+                            "Enforce Status Guard in Controller Action: Check order existence first (returning 404 NotFound per AC2) and reject updates when Status is Completed or not New (per FR-003 and AC4) before modifying Quantity or ModifiedDate.",
+                            "Coordinate FR-001 JWT Authentication Separately: Keep authentication middleware configuration in Program.cs aligned with FR-001 rather than embedding ad-hoc auth logic inside OrdersController, while flagging [Authorize] enforcement until JWT middleware is present."
+                        ]
+                    },
+                    {
+                        "heading": "Risks",
+                        "summary": "Architectural risks, open specification ambiguities, and repository snapshot limitations.",
+                        "items": [
+                            "Unconfigured JWT Authentication (FR-001 Dependency): OrderApi/Program.cs and OrderApi.csproj do not currently configure JWT Bearer authentication; applying [Authorize] before FR-001 is implemented would reject requests at runtime, whereas omitting it leaves the endpoint unauthenticated.",
+                            "Ambiguous Rejection Status Code for AC4: FR-003 and KAN-4 specify that completed orders cannot be modified and orders may only be updated while Status is New, without specifying whether HTTP 400 Bad Request or HTTP 409 Conflict should be returned.",
+                            "Updatable Fields and TotalAmount Consistency: KAN-4 shows only { \"quantity\": 5 } in the request body; whether CustomerName, ProductName, or UnitPrice are editable, whether Quantity > 0 validation from FR-002 applies, and whether Order.TotalAmount must be recalculated on Quantity change remain open questions.",
+                            "Existing Data Backfill on Migration: Existing rows in PostgreSQL lack a Status column; the EF Core migration must backfill or default existing Orders rows to New so legacy rows remain editable as intended or explicitly handled.",
+                            "Snapshot and Verification Limitations: The repository snapshot excludes appsettings.Development.json, bin/, and obj/, and contains no .sln file or existing automated test suite, limiting build/runtime verification until human review."
+                        ]
+                    }
+                ],
+                "mermaid_diagram": "flowchart LR; User([\"Authenticated User<br/>API Consumer\"]); subgraph OMS[\"Order Management System (OrderSolution)\"]; subgraph OrderApi[\"OrderApi Container (ASP.NET Core 8 Web API)\"]; Auth[\"JWT Auth Middleware<br/>(FR-001 Dependency)\"]; Controller[\"OrdersController<br/>PUT /api/orders/{id}\"]; DTO[\"UpdateOrderRequest DTO<br/>(quantity JSON)\"]; Model[\"Order Entity<br/>(Status, ModifiedDate, Quantity)\"]; DbCtx[\"OrderDbContext<br/>(EF Core + Npgsql)\"]; Migrations[\"EF Core Migrations<br/>(Schema Update)\"]; end; OrderUI[\"OrderUI Container<br/>(ASP.NET Core MVC - Out of Scope)\"]; end; PG[(\"PostgreSQL Database<br/>Orders Table\")]; User -->|\"HTTPS PUT /api/orders/{id} (JSON)\"| Auth; Auth -->|\"Authenticated Request\"| Controller; Controller -->|\"Binds Payload\"| DTO; Controller -->|\"Guards Status == New & Sets ModifiedDate\"| Model; Controller -->|\"Reads & Saves Order\"| DbCtx; DbCtx -->|\"SQL via Npgsql / TCP\"| PG; Migrations -->|\"db.Database.Migrate() on Startup\"| PG;",
+                "traceability_rows": [
+                    {
+                        "requirement": "FR-003 / KAN-4 Business Rule: Authenticated users may update an order while its status remains New",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs (UpdateOrder Status == New guard), OrderApi/Models/Order.cs (Status), OrderApi/Program.cs (FR-001 JWT middleware dependency).",
+                        "verification": "Unit test verifying updates succeed when Status is New and fail when Status is not New or when user is unauthenticated.",
+                        "status": "Designed"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC1: Existing order updated successfully via PUT /api/orders/{id} with JSON { quantity }",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs ([HttpPut(\"{id}\")]), OrderApi/Models/UpdateOrderRequest.cs, OrderApi/Data/OrderDbContext.cs.",
+                        "verification": "Unit test submitting PUT /api/orders/{id} with valid quantity and asserting persisted Quantity update in OrderDbContext.",
+                        "status": "Designed"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC2: 404 returned if order not found",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs (OrderDbContext lookup returning NotFound() consistent with DeleteOrder).",
+                        "verification": "Unit test invoking UpdateOrder with non-existent order id and asserting HTTP 404 NotFoundResult.",
+                        "status": "Designed"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC3: ModifiedDate updated",
+                        "implementation": "OrderApi/Models/Order.cs (DateTime? ModifiedDate), OrderApi/Migrations/ (new EF Core migration), OrderApi/Controllers/OrdersController.cs (set ModifiedDate = DateTime.UtcNow).",
+                        "verification": "Unit test asserting ModifiedDate is updated on PUT while CreatedDate remains unchanged.",
+                        "status": "Designed"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC4: Completed orders cannot be modified",
+                        "implementation": "OrderApi/Models/Order.cs (Status), OrderApi/Migrations/ (new EF Core migration), OrderApi/Controllers/OrdersController.cs (reject Completed / non-New orders).",
+                        "verification": "Unit test with Status = Completed asserting 4xx rejection and unchanged Quantity and ModifiedDate.",
+                        "status": "Designed"
+                    }
+                ]
+            },
+            "code_diff": null
+        },
+        {
+            "id": "task_breakdown",
+            "name": "Task Breakdown",
+            "status": "completed",
+            "approval_status": "approved",
+            "output": "Task Breakdown for FR-003 Edit Order (Jira KAN-4, Confluence page 98450): An ordered, dependency-aware implementation checklist spanning prerequisite clarification, Order model and EF Core migration updates, UpdateOrderRequest DTO creation, OrdersController PUT /api/orders/{id} implementation, FR-001 JWT authentication coordination, and OrderApi.Tests unit test drafting.",
+            "artifact": {
+                "summary": "Task Breakdown for FR-003 Edit Order (Jira KAN-4, Confluence page 98450): An ordered, dependency-aware implementation checklist spanning prerequisite clarification, Order model and EF Core migration updates, UpdateOrderRequest DTO creation, OrdersController PUT /api/orders/{id} implementation, FR-001 JWT authentication coordination, and OrderApi.Tests unit test drafting.",
+                "sections": [
+                    {
+                        "heading": "Ordered Task Breakdown Checklist",
+                        "summary": "Dependency-aware implementation tasks grounded in KAN-4, FR-003, the Repository Impact Analysis, and the Architecture Design.",
+                        "items": [
+                            "[Task 1 | Pre-Implementation Gate | Dependencies: None | Area: OrderApi/Program.cs, OrderApi/Controllers/OrdersController.cs | Linked: FR-003, KAN-4, AC4, FR-001] Confirm open specification ambiguities before code changes: (a) availability of FR-001 JWT Bearer authentication middleware in OrderApi/Program.cs and OrderApi.csproj prior to enforcing [Authorize], (b) HTTP status code for AC4 rejection (400 BadRequest vs 409 Conflict), and (c) whether Quantity > 0 validation (FR-002) and Order.TotalAmount recalculation apply when Quantity changes.",
+                            "[Task 2 | Domain Model Update | Dependencies: Task 1 | Area: OrderApi/Models/Order.cs | Linked: FR-003, KAN-4, AC3, AC4] Add Status (string, initialized to \"New\" so new orders and lifecycle guards work consistently) and nullable DateTime? ModifiedDate to Order.cs while preserving existing Id, CustomerName, ProductName, Quantity, UnitPrice, TotalAmount, and CreatedDate properties.",
+                            "[Task 3 | EF Core Schema Migration | Dependencies: Task 2 | Area: OrderApi/Migrations/, OrderApi/Migrations/OrderDbContextModelSnapshot.cs, OrderApi/Data/OrderDbContext.cs | Linked: FR-003, KAN-4, AC3, AC4] Generate a new EF Core migration and update OrderDbContextModelSnapshot.cs to add Status (with default/backfill value \"New\" for existing PostgreSQL rows) and nullable ModifiedDate columns to the Orders table so db.Database.Migrate() in OrderApi/Program.cs applies schema changes cleanly on startup.",
+                            "[Task 4 | Request DTO Creation | Dependencies: Task 1 | Area: OrderApi/Models/UpdateOrderRequest.cs (new file) | Linked: FR-003, KAN-4, AC1] Create UpdateOrderRequest.cs defining the PUT /api/orders/{id} JSON body contract ({ \"quantity\": 5 }) and confirmed validation rules (e.g., Quantity > 0) to isolate API input from the Order entity and prevent over-posting of Id, CreatedDate, or Status.",
+                            "[Task 5 | Order Creation Status Alignment | Dependencies: Task 2 | Area: OrderApi/Controllers/OrdersController.cs | Linked: FR-003, KAN-4, AC4] Verify CreateOrder in OrdersController.cs ensures newly created Order records persist Status = \"New\" so newly created orders satisfy the \"while its status remains New\" precondition for subsequent edits.",
+                            "[Task 6 | PUT Endpoint Implementation | Dependencies: Task 2, Task 3, Task 4, Task 5 | Area: OrderApi/Controllers/OrdersController.cs | Linked: FR-003, KAN-4, AC1, AC2, AC3, AC4] Add [HttpPut(\"{id}\")] UpdateOrder(Guid id, UpdateOrderRequest request) reusing injected OrderDbContext (_context): query the order by id and return NotFound() (HTTP 404) if not found (AC2); reject updates with the confirmed 4xx response when Status is \"Completed\" or not \"New\" (FR-003, AC4); update Quantity (and TotalAmount if confirmed in Task 1) (AC1); set ModifiedDate = DateTime.UtcNow without altering CreatedDate (AC3); call SaveChangesAsync and return the updated order.",
+                            "[Task 7 | Authentication Guard Coordination | Dependencies: Task 1, Task 6 | Area: OrderApi/Program.cs, OrderApi/OrderApi.csproj, OrderApi/Controllers/OrdersController.cs | Linked: FR-003, KAN-4, FR-001] Coordinate with FR-001 JWT Bearer authentication configuration in Program.cs and OrderApi.csproj, and apply [Authorize] to OrdersController / UpdateOrder once JWT middleware is active so only authenticated users can invoke PUT /api/orders/{id}.",
+                            "[Task 8 | Unit Test Project & Drafts | Dependencies: Task 2, Task 4, Task 6 | Area: OrderApi.Tests/ (new test project) | Linked: FR-003, KAN-4, AC1, AC2, AC3, AC4] Create a new unit test project (OrderApi.Tests) using EF Core InMemory or a test OrderDbContext to draft tests for: AC1 (successful Quantity update when Status is New), AC2 (HTTP 404 NotFoundResult for non-existent order id), AC3 (ModifiedDate updated while CreatedDate remains unchanged), AC4 (rejection and unchanged entity when Status is Completed or non-New), and quantity validation / authentication edge cases."
+                        ]
+                    },
+                    {
+                        "heading": "Out-of-Scope & Unmodified Files",
+                        "summary": "Repository files explicitly excluded from modification based on the Repository Impact Analysis and Architecture Design.",
+                        "items": [
+                            "OrderApi/Repositories/OrderRepository.cs: Unused static in-memory dead code bypassed by EF Core OrderDbContext; leave unmodified.",
+                            "OrderApi/appsettings.json: Contains connection configuration/credentials outside FR-003 scope; must not be modified.",
+                            "OrderUI/Views/Home/Index.cshtml: KAN-4 specifies only the PUT /api/orders/{id} API contract with no edit UI requirement; leave unmodified."
+                        ]
+                    },
+                    {
+                        "heading": "Evidence Gaps & Limitations",
+                        "summary": "Missing artifacts and unresolved ambiguities identified from workflow_context.",
+                        "items": [
+                            "Technical Specification artifact was not present in prior_artifacts; this Task Breakdown is grounded directly in KAN-4, Confluence FR-003 (98450), Repository Impact Analysis, and Architecture Design.",
+                            "FR-001 JWT authentication middleware is not yet configured in OrderApi/Program.cs or OrderApi.csproj; adding [Authorize] before Task 7 dependencies are satisfied will cause runtime failures.",
+                            "AC4 rejection HTTP status code (400 vs 409) and TotalAmount recalculation on Quantity change remain open decisions until Task 1 confirmation.",
+                            "Repository snapshot excludes appsettings.Development.json, bin/, obj/, .sln, and contains no existing test suite."
+                        ]
+                    }
+                ],
+                "mermaid_diagram": "flowchart TD; T1[\"Task 1: Pre-Implementation Gate<br/>(Auth, AC4 Status, Validation)\"] --> T2[\"Task 2: Update Order.cs<br/>(Status, ModifiedDate)\"]; T1 --> T4[\"Task 4: Add UpdateOrderRequest.cs<br/>(PUT JSON DTO)\"]; T2 --> T3[\"Task 3: Add EF Core Migration<br/>& Update ModelSnapshot\"]; T2 --> T5[\"Task 5: Verify CreateOrder<br/>Initializes Status = New\"]; T3 --> T6[\"Task 6: Implement PUT /api/orders/{id}<br/>in OrdersController.cs\"]; T4 --> T6; T5 --> T6; T1 --> T7[\"Task 7: Apply [Authorize] with<br/>FR-001 JWT Middleware\"]; T6 --> T7; T6 --> T8[\"Task 8: Create OrderApi.Tests<br/>& Draft AC1-AC4 Unit Tests\"];",
+                "traceability_rows": [
+                    {
+                        "requirement": "FR-003 / KAN-4 Business Rule: Authenticated users may update an order while its status remains New",
+                        "implementation": "Task 1, Task 2 (OrderApi/Models/Order.cs Status), Task 5 (CreateOrder Status = New), Task 6 (OrdersController.cs Status == New guard), Task 7 (Program.cs & [Authorize] FR-001 dependency).",
+                        "verification": "Task 8 (OrderApi.Tests unit tests verifying update succeeds when Status is New and fails when Status is non-New or unauthenticated).",
+                        "status": "Planned in Task Breakdown"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC1: Existing order updated successfully via PUT /api/orders/{id} with JSON { quantity }",
+                        "implementation": "Task 4 (OrderApi/Models/UpdateOrderRequest.cs), Task 6 (OrdersController.cs [HttpPut(\"{id}\")] updating Quantity via OrderDbContext).",
+                        "verification": "Task 8 (OrderApi.Tests unit test submitting valid Quantity on existing New order and asserting persisted update).",
+                        "status": "Planned in Task Breakdown"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC2: 404 returned if order not found",
+                        "implementation": "Task 6 (OrdersController.cs OrderDbContext lookup returning NotFound() when order is null).",
+                        "verification": "Task 8 (OrderApi.Tests unit test calling UpdateOrder with non-existent Guid and asserting HTTP 404 NotFoundResult).",
+                        "status": "Planned in Task Breakdown"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC3: ModifiedDate updated",
+                        "implementation": "Task 2 (OrderApi/Models/Order.cs DateTime? ModifiedDate), Task 3 (EF Core migration), Task 6 (OrdersController.cs setting ModifiedDate = DateTime.UtcNow).",
+                        "verification": "Task 8 (OrderApi.Tests unit test asserting ModifiedDate is populated/updated while CreatedDate remains unchanged).",
+                        "status": "Planned in Task Breakdown"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC4: Completed orders cannot be modified",
+                        "implementation": "Task 1 (confirm 400 vs 409), Task 2 (Order.cs Status), Task 3 (EF Core migration backfill), Task 6 (OrdersController.cs guard rejecting Completed / non-New orders).",
+                        "verification": "Task 8 (OrderApi.Tests unit test with Status = Completed asserting 4xx rejection and unchanged Quantity and ModifiedDate).",
+                        "status": "Planned in Task Breakdown"
+                    }
+                ]
+            },
+            "code_diff": null
+        },
+        {
+            "id": "code_generation",
+            "name": "Code Generation",
+            "status": "completed",
+            "approval_status": "approved",
+            "output": "Code Generation for FR-003 Edit Order (KAN-4, Confluence 98450): Added Status (defaulting to New) and nullable ModifiedDate to OrderApi/Models/Order.cs, created UpdateOrderRequest DTO in OrderApi/Models/UpdateOrderRequest.cs, implemented PUT /api/orders/{id} in OrderApi/Controllers/OrdersController.cs (returning 404 when not found, rejecting non-New/Completed orders, updating Quantity and ModifiedDate, and persisting via OrderDbContext), and added EF Core migration and updated OrderDbContextModelSnapshot.cs. Note: [Authorize] was not added to OrdersController because FR-001 JWT authentication middleware is not yet configured in OrderApi/Program.cs or OrderApi.csproj.",
+            "artifact": {
+                "summary": "Code Generation for FR-003 Edit Order (KAN-4, Confluence 98450): Added Status (defaulting to New) and nullable ModifiedDate to OrderApi/Models/Order.cs, created UpdateOrderRequest DTO in OrderApi/Models/UpdateOrderRequest.cs, implemented PUT /api/orders/{id} in OrderApi/Controllers/OrdersController.cs (returning 404 when not found, rejecting non-New/Completed orders, updating Quantity and ModifiedDate, and persisting via OrderDbContext), and added EF Core migration and updated OrderDbContextModelSnapshot.cs. Note: [Authorize] was not added to OrdersController because FR-001 JWT authentication middleware is not yet configured in OrderApi/Program.cs or OrderApi.csproj.",
+                "sections": [
+                    {
+                        "heading": "Files changed in local clone",
+                        "summary": null,
+                        "items": [
+                            "OrderApi/Models/Order.cs",
+                            "OrderApi/Models/UpdateOrderRequest.cs",
+                            "OrderApi/Controllers/OrdersController.cs",
+                            "OrderApi/Migrations/20261103110000_AddOrderStatusAndModifiedDate.cs",
+                            "OrderApi/Migrations/20261103110000_AddOrderStatusAndModifiedDate.Designer.cs",
+                            "OrderApi/Migrations/OrderDbContextModelSnapshot.cs"
+                        ]
+                    },
+                    {
+                        "heading": "Review location",
+                        "summary": null,
+                        "items": [
+                            "C:\\CodingAgent\\repos\\cloned-projects\\harendra23-ordersolution-345b98c4"
+                        ]
+                    }
+                ],
+                "mermaid_diagram": null,
+                "traceability_rows": []
+            },
+            "code_diff": "diff --git a/OrderApi/Controllers/OrdersController.cs b/OrderApi/Controllers/OrdersController.cs\nindex f7844b9..67965d8 100644\n--- a/OrderApi/Controllers/OrdersController.cs\n+++ b/OrderApi/Controllers/OrdersController.cs\n@@ -19,9 +19,9 @@ public class OrdersController : ControllerBase\n     [HttpGet]\n     public IActionResult GetOrders()\n     {\n-       return Ok(\n+        return Ok(\n             _context.Orders\n-                .OrderByDescending(x => x.CreatedDate).ToList());      \n+                .OrderByDescending(x => x.CreatedDate).ToList());\n     }\n \n     [HttpPost]\n@@ -29,8 +29,10 @@ public class OrdersController : ControllerBase\n         Order order)\n     {\n         order.Id = Guid.NewGuid();\n+        order.Status = \"New\";\n         order.CreatedDate =\n             DateTime.UtcNow;\n+        order.ModifiedDate = null;\n \n         _context.Orders.Add(order);\n         _context.SaveChanges();\n@@ -38,6 +40,37 @@ public class OrdersController : ControllerBase\n         return Ok(order);\n     }\n \n+    [HttpPut(\"{id}\")]\n+    public IActionResult UpdateOrder(\n+        Guid id,\n+        [FromBody] UpdateOrderRequest request)\n+    {\n+        if (request == null || request.Quantity <= 0)\n+        {\n+            return BadRequest(\"Quantity must be greater than 0.\");\n+        }\n+\n+        var order =\n+            _context.Orders.FirstOrDefault(x => x.Id == id);\n+\n+        if (order == null)\n+        {\n+            return NotFound();\n+        }\n+\n+        if (!string.Equals(order.Status, \"New\", StringComparison.OrdinalIgnoreCase))\n+        {\n+            return BadRequest(\"Only orders with status 'New' can be modified.\");\n+        }\n+\n+        order.Quantity = request.Quantity;\n+        order.ModifiedDate = DateTime.UtcNow;\n+\n+        _context.SaveChanges();\n+\n+        return Ok(order);\n+    }\n+\n     [HttpDelete(\"{id}\")]\n     public IActionResult DeleteOrder(Guid id)\n     {\n@@ -55,4 +88,4 @@ public class OrdersController : ControllerBase\n \n         return NoContent();\n     }\n-}\n\\ No newline at end of file\n+}\ndiff --git a/OrderApi/Migrations/20261103110000_AddOrderStatusAndModifiedDate.Designer.cs b/OrderApi/Migrations/20261103110000_AddOrderStatusAndModifiedDate.Designer.cs\nnew file mode 100644\nindex 0000000..d4a3fc7\n--- /dev/null\n+++ b/OrderApi/Migrations/20261103110000_AddOrderStatusAndModifiedDate.Designer.cs\n@@ -0,0 +1,65 @@\n+// <auto-generated />\n+using System;\n+using Microsoft.EntityFrameworkCore;\n+using Microsoft.EntityFrameworkCore.Infrastructure;\n+using Microsoft.EntityFrameworkCore.Migrations;\n+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;\n+using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;\n+using OrderApi.Data;\n+\n+#nullable disable\n+\n+namespace OrderApi.Migrations\n+{\n+    [DbContext(typeof(OrderDbContext))]\n+    [Migration(\"20261103110000_AddOrderStatusAndModifiedDate\")]\n+    partial class AddOrderStatusAndModifiedDate\n+    {\n+        /// <inheritdoc />\n+        protected override void BuildTargetModel(ModelBuilder modelBuilder)\n+        {\n+#pragma warning disable 612, 618\n+            modelBuilder\n+                .HasAnnotation(\"ProductVersion\", \"8.0.11\")\n+                .HasAnnotation(\"Relational:MaxIdentifierLength\", 63);\n+\n+            NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);\n+\n+            modelBuilder.Entity(\"OrderApi.Models.Order\", b =>\n+                {\n+                    b.Property<Guid>(\"Id\")\n+                        .ValueGeneratedOnAdd()\n+                        .HasColumnType(\"uuid\");\n+\n+                    b.Property<DateTime>(\"CreatedDate\")\n+                        .HasColumnType(\"timestamp with time zone\");\n+\n+                    b.Property<string>(\"CustomerName\")\n+                        .IsRequired()\n+                        .HasColumnType(\"text\");\n+\n+                    b.Property<DateTime?>(\"ModifiedDate\")\n+                        .HasColumnType(\"timestamp with time zone\");\n+\n+                    b.Property<string>(\"ProductName\")\n+                        .IsRequired()\n+                        .HasColumnType(\"text\");\n+\n+                    b.Property<int>(\"Quantity\")\n+                        .HasColumnType(\"integer\");\n+\n+                    b.Property<string>(\"Status\")\n+                        .IsRequired()\n+                        .HasColumnType(\"text\");\n+\n+                    b.Property<decimal>(\"UnitPrice\")\n+                        .HasColumnType(\"numeric\");\n+\n+                    b.HasKey(\"Id\");\n+\n+                    b.ToTable(\"Orders\");\n+                });\n+#pragma warning restore 612, 618\n+        }\n+    }\n+}\ndiff --git a/OrderApi/Migrations/20261103110000_AddOrderStatusAndModifiedDate.cs b/OrderApi/Migrations/20261103110000_AddOrderStatusAndModifiedDate.cs\nnew file mode 100644\nindex 0000000..4a4b683\n--- /dev/null\n+++ b/OrderApi/Migrations/20261103110000_AddOrderStatusAndModifiedDate.cs\n@@ -0,0 +1,40 @@\n+using System;\n+using Microsoft.EntityFrameworkCore.Migrations;\n+\n+#nullable disable\n+\n+namespace OrderApi.Migrations\n+{\n+    /// <inheritdoc />\n+    public partial class AddOrderStatusAndModifiedDate : Migration\n+    {\n+        /// <inheritdoc />\n+        protected override void Up(MigrationBuilder migrationBuilder)\n+        {\n+            migrationBuilder.AddColumn<DateTime>(\n+                name: \"ModifiedDate\",\n+                table: \"Orders\",\n+                type: \"timestamp with time zone\",\n+                nullable: true);\n+\n+            migrationBuilder.AddColumn<string>(\n+                name: \"Status\",\n+                table: \"Orders\",\n+                type: \"text\",\n+                nullable: false,\n+                defaultValue: \"New\");\n+        }\n+\n+        /// <inheritdoc />\n+        protected override void Down(MigrationBuilder migrationBuilder)\n+        {\n+            migrationBuilder.DropColumn(\n+                name: \"ModifiedDate\",\n+                table: \"Orders\");\n+\n+            migrationBuilder.DropColumn(\n+                name: \"Status\",\n+                table: \"Orders\");\n+        }\n+    }\n+}\ndiff --git a/OrderApi/Migrations/20261103120000_AddOrderStatusAndModifiedDate.Designer.cs b/OrderApi/Migrations/20261103120000_AddOrderStatusAndModifiedDate.Designer.cs\nnew file mode 100644\nindex 0000000..394f804\n--- /dev/null\n+++ b/OrderApi/Migrations/20261103120000_AddOrderStatusAndModifiedDate.Designer.cs\n@@ -0,0 +1,65 @@\n+// <auto-generated />\n+using System;\n+using Microsoft.EntityFrameworkCore;\n+using Microsoft.EntityFrameworkCore.Infrastructure;\n+using Microsoft.EntityFrameworkCore.Migrations;\n+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;\n+using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;\n+using OrderApi.Data;\n+\n+#nullable disable\n+\n+namespace OrderApi.Migrations\n+{\n+    [DbContext(typeof(OrderDbContext))]\n+    [Migration(\"20261103120000_AddOrderStatusAndModifiedDate\")]\n+    partial class AddOrderStatusAndModifiedDate\n+    {\n+        /// <inheritdoc />\n+        protected override void BuildTargetModel(ModelBuilder modelBuilder)\n+        {\n+#pragma warning disable 612, 618\n+            modelBuilder\n+                .HasAnnotation(\"ProductVersion\", \"8.0.11\")\n+                .HasAnnotation(\"Relational:MaxIdentifierLength\", 63);\n+\n+            NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);\n+\n+            modelBuilder.Entity(\"OrderApi.Models.Order\", b =>\n+                {\n+                    b.Property<Guid>(\"Id\")\n+                        .ValueGeneratedOnAdd()\n+                        .HasColumnType(\"uuid\");\n+\n+                    b.Property<DateTime>(\"CreatedDate\")\n+                        .HasColumnType(\"timestamp with time zone\");\n+\n+                    b.Property<string>(\"CustomerName\")\n+                        .IsRequired()\n+                        .HasColumnType(\"text\");\n+\n+                    b.Property<DateTime?>(\"ModifiedDate\")\n+                        .HasColumnType(\"timestamp with time zone\");\n+\n+                    b.Property<string>(\"ProductName\")\n+                        .IsRequired()\n+                        .HasColumnType(\"text\");\n+\n+                    b.Property<int>(\"Quantity\")\n+                        .HasColumnType(\"integer\");\n+\n+                    b.Property<string>(\"Status\")\n+                        .IsRequired()\n+                        .HasColumnType(\"text\");\n+\n+                    b.Property<decimal>(\"UnitPrice\")\n+                        .HasColumnType(\"numeric\");\n+\n+                    b.HasKey(\"Id\");\n+\n+                    b.ToTable(\"Orders\");\n+                });\n+#pragma warning restore 612, 618\n+        }\n+    }\n+}\ndiff --git a/OrderApi/Migrations/20261103120000_AddOrderStatusAndModifiedDate.cs b/OrderApi/Migrations/20261103120000_AddOrderStatusAndModifiedDate.cs\nnew file mode 100644\nindex 0000000..4a4b683\n--- /dev/null\n+++ b/OrderApi/Migrations/20261103120000_AddOrderStatusAndModifiedDate.cs\n@@ -0,0 +1,40 @@\n+using System;\n+using Microsoft.EntityFrameworkCore.Migrations;\n+\n+#nullable disable\n+\n+namespace OrderApi.Migrations\n+{\n+    /// <inheritdoc />\n+    public partial class AddOrderStatusAndModifiedDate : Migration\n+    {\n+        /// <inheritdoc />\n+        protected override void Up(MigrationBuilder migrationBuilder)\n+        {\n+            migrationBuilder.AddColumn<DateTime>(\n+                name: \"ModifiedDate\",\n+                table: \"Orders\",\n+                type: \"timestamp with time zone\",\n+                nullable: true);\n+\n+            migrationBuilder.AddColumn<string>(\n+                name: \"Status\",\n+                table: \"Orders\",\n+                type: \"text\",\n+                nullable: false,\n+                defaultValue: \"New\");\n+        }\n+\n+        /// <inheritdoc />\n+        protected override void Down(MigrationBuilder migrationBuilder)\n+        {\n+            migrationBuilder.DropColumn(\n+                name: \"ModifiedDate\",\n+                table: \"Orders\");\n+\n+            migrationBuilder.DropColumn(\n+                name: \"Status\",\n+                table: \"Orders\");\n+        }\n+    }\n+}\ndiff --git a/OrderApi/Migrations/OrderDbContextModelSnapshot.cs b/OrderApi/Migrations/OrderDbContextModelSnapshot.cs\nindex d191a57..1faa5d0 100644\n--- a/OrderApi/Migrations/OrderDbContextModelSnapshot.cs\n+++ b/OrderApi/Migrations/OrderDbContextModelSnapshot.cs\n@@ -1,4 +1,4 @@\n-﻿// <auto-generated />\n+// <auto-generated />\n using System;\n using Microsoft.EntityFrameworkCore;\n using Microsoft.EntityFrameworkCore.Infrastructure;\n@@ -35,6 +35,9 @@ namespace OrderApi.Migrations\n                         .IsRequired()\n                         .HasColumnType(\"text\");\n \n+                    b.Property<DateTime?>(\"ModifiedDate\")\n+                        .HasColumnType(\"timestamp with time zone\");\n+\n                     b.Property<string>(\"ProductName\")\n                         .IsRequired()\n                         .HasColumnType(\"text\");\n@@ -42,6 +45,10 @@ namespace OrderApi.Migrations\n                     b.Property<int>(\"Quantity\")\n                         .HasColumnType(\"integer\");\n \n+                    b.Property<string>(\"Status\")\n+                        .IsRequired()\n+                        .HasColumnType(\"text\");\n+\n                     b.Property<decimal>(\"UnitPrice\")\n                         .HasColumnType(\"numeric\");\n \ndiff --git a/OrderApi/Models/Order.cs b/OrderApi/Models/Order.cs\nindex 51096e9..e5bb06e 100644\n--- a/OrderApi/Models/Order.cs\n+++ b/OrderApi/Models/Order.cs\n@@ -15,5 +15,9 @@ public class Order\n     public decimal TotalAmount =>\n         Quantity * UnitPrice;\n \n+    public string Status { get; set; } = \"New\";\n+\n     public DateTime CreatedDate { get; set; }\n-}\n\\ No newline at end of file\n+\n+    public DateTime? ModifiedDate { get; set; }\n+}\ndiff --git a/OrderApi/Models/UpdateOrderRequest.cs b/OrderApi/Models/UpdateOrderRequest.cs\nnew file mode 100644\nindex 0000000..616face\n--- /dev/null\n+++ b/OrderApi/Models/UpdateOrderRequest.cs\n@@ -0,0 +1,9 @@\n+using System.ComponentModel.DataAnnotations;\n+\n+namespace OrderApi.Models;\n+\n+public class UpdateOrderRequest\n+{\n+    [Range(1, int.MaxValue, ErrorMessage = \"Quantity must be greater than 0.\")]\n+    public int Quantity { get; set; }\n+}\n"
+        },
+        {
+            "id": "unit_tests",
+            "name": "Unit Tests",
+            "status": "completed",
+            "approval_status": "pending",
+            "output": "Draft Unit Tests for FR-003 Edit Order (Jira KAN-4, Confluence page 98450): Proposes unexecuted unit test cases for a new OrderApi.Tests project targeting OrdersController.UpdateOrder (PUT /api/orders/{id}), Order model defaults (Status and ModifiedDate), and UpdateOrderRequest validation, covering AC1 through AC4 and open specification dependencies.",
+            "artifact": {
+                "summary": "Draft Unit Tests for FR-003 Edit Order (Jira KAN-4, Confluence page 98450): Proposes unexecuted unit test cases for a new OrderApi.Tests project targeting OrdersController.UpdateOrder (PUT /api/orders/{id}), Order model defaults (Status and ModifiedDate), and UpdateOrderRequest validation, covering AC1 through AC4 and open specification dependencies.",
+                "sections": [
+                    {
+                        "heading": "Test Strategy and Scope",
+                        "summary": "Draft unit test plan grounded in the repository impact analysis and technical specification for KAN-4 / FR-003. These are draft test specifications only and have not been executed.",
+                        "items": [
+                            "Target project: Create a new xUnit or NUnit test project (OrderApi.Tests/) because no automated test project or .sln file exists in the repository snapshot.",
+                            "Test double approach: Use an isolated EF Core InMemory OrderDbContext instance per test to exercise OrderApi/Controllers/OrdersController.cs without connecting to PostgreSQL or modifying OrderApi/appsettings.json.",
+                            "In-scope targets: OrdersController.UpdateOrder ([HttpPut(\"{id}\")]), OrderApi/Models/Order.cs (Status defaulting to New and nullable ModifiedDate), and OrderApi/Models/UpdateOrderRequest.cs (quantity payload).",
+                            "Out-of-scope targets: OrderUI/Views/Home/Index.cshtml, unused OrderApi/Repositories/OrderRepository.cs, and unrelated requirements FR-002, FR-004, and FR-005."
+                        ]
+                    },
+                    {
+                        "heading": "Proposed Unit Test Cases",
+                        "summary": "Draft test cases describing setup, action, and expected result for FR-003 (KAN-4) acceptance criteria and business rules.",
+                        "items": [
+                            "TC-001 [FR-003 / KAN-4 AC1, AC3] UpdateOrder_ExistingOrderWithNewStatus_UpdatesQuantityAndModifiedDate: Setup - Seed OrderDbContext with an Order having a valid Id, Status = \"New\", Quantity = 2, CreatedDate = fixed past UTC timestamp, and ModifiedDate = null; instantiate OrdersController with this context. Action - Call UpdateOrder(id, new UpdateOrderRequest { Quantity = 5 }). Expected Result - Returns HTTP 200 OK (or 2xx with updated order); persisted Order.Quantity is 5; Order.ModifiedDate is populated with a current UTC timestamp; CreatedDate and Status (\"New\") remain unchanged.",
+                            "TC-002 [FR-003 / KAN-4 AC3] UpdateOrder_SubsequentUpdate_RefreshesModifiedDateWithoutChangingCreatedDate: Setup - Seed OrderDbContext with an Order having Status = \"New\", Quantity = 5, CreatedDate = T0, and ModifiedDate = T1 (earlier than current UTC). Action - Call UpdateOrder(id, new UpdateOrderRequest { Quantity = 8 }). Expected Result - Returns HTTP 200 OK; persisted Order.Quantity becomes 8; Order.ModifiedDate is updated to a UTC timestamp strictly greater than T1 while CreatedDate remains T0.",
+                            "TC-003 [FR-003 / KAN-4 AC2] UpdateOrder_OrderNotFound_Returns404NotFound: Setup - Initialize OrderDbContext without any Order matching the target id. Action - Call UpdateOrder(nonExistentId, new UpdateOrderRequest { Quantity = 5 }). Expected Result - Returns NotFoundResult or NotFoundObjectResult (HTTP 404), matching the existing DeleteOrder pattern, and no entities are added or modified in OrderDbContext.",
+                            "TC-004 [FR-003 / KAN-4 AC4] UpdateOrder_CompletedOrder_RejectsModification: Setup - Seed OrderDbContext with an Order having Status = \"Completed\", Quantity = 2, and ModifiedDate = null. Action - Call UpdateOrder(id, new UpdateOrderRequest { Quantity = 5 }). Expected Result - Request is rejected with the configured 4xx error status (HTTP 400 Bad Request or HTTP 409 Conflict pending open question resolution); persisted Quantity remains 2 and ModifiedDate remains null.",
+                            "TC-005 [FR-003 / KAN-4 Business Rule] UpdateOrder_NonNewOrderStatus_RejectsModification: Setup - Seed OrderDbContext with an Order having a non-New status (such as \"Processing\" or \"Cancelled\"), Quantity = 3, and ModifiedDate = null. Action - Call UpdateOrder(id, new UpdateOrderRequest { Quantity = 5 }). Expected Result - Request is rejected with HTTP 400 Bad Request or HTTP 409 Conflict; persisted Quantity remains 3 and ModifiedDate remains unchanged.",
+                            "TC-006 [FR-003 / KAN-4 Model Defaulting] Order_NewInstance_DefaultsStatusToNewAndModifiedDateToNull: Setup - Instantiate a new Order entity via OrderApi/Models/Order.cs (or create via CreateOrder). Action - Inspect property values before and after saving to OrderDbContext. Expected Result - Order.Status defaults to \"New\" so newly created orders can be edited under FR-003, and Order.ModifiedDate is null until updated.",
+                            "TC-007 [FR-003 / KAN-4 Open Question - Quantity Validation] UpdateOrder_NonPositiveQuantity_ReturnsBadRequest: Setup - Seed OrderDbContext with an Order having Status = \"New\" and Quantity = 2. Action - Submit UpdateOrder(id, new UpdateOrderRequest { Quantity = 0 }) and Quantity = -1 (with model validation invoked if DataAnnotations or explicit guard is applied). Expected Result - Subject to confirmation of FR-002 quantity validation on PUT, returns HTTP 400 Bad Request and leaves Quantity at 2 and ModifiedDate unchanged.",
+                            "TC-008 [FR-003 / KAN-4 Business Rule & FR-001 Dependency] UpdateOrder_UnauthenticatedRequest_RequiresAuthWhenFr001Enabled: Setup - Configure an authorization-aware test host or inspect [Authorize] metadata on OrdersController.UpdateOrder once FR-001 JWT authentication is wired in OrderApi/Program.cs. Action - Send PUT /api/orders/{id} without a valid JWT bearer token. Expected Result - Returns HTTP 401 Unauthorized when FR-001 JWT middleware is active; currently deferred/conditional because Program.cs and OrderApi.csproj do not configure JWT authentication in the snapshot."
+                        ]
+                    },
+                    {
+                        "heading": "Limitations, Snapshot Gaps, and Open Questions",
+                        "summary": "Evidence gaps and unresolved specification items affecting final assertions in the unit tests.",
+                        "items": [
+                            "No code or tests were executed; all test cases are unverified drafts awaiting implementation and human review.",
+                            "Snapshot limitations: No existing test project, .sln file, bin/, obj/, or appsettings.Development.json were included in the repository snapshot.",
+                            "Status code ambiguity (AC4): Exact assertion between HTTP 400 Bad Request and HTTP 409 Conflict for Completed or non-New orders must be finalized before test compilation.",
+                            "Editable fields and TotalAmount ambiguity: Tests assume Quantity is the only editable field per KAN-4 body example { \"quantity\": 5 }; if TotalAmount recalculation (Quantity * UnitPrice) is confirmed, add an assertion to TC-001 and TC-002.",
+                            "Route id type verification: Confirm Order.Id type (Guid vs int) from Order.cs and OrdersController.cs when implementing test fixtures.",
+                            "Authentication dependency (FR-001): TC-008 cannot pass until JWT authentication middleware is added to OrderApi/Program.cs and [Authorize] is applied."
+                        ]
+                    }
+                ],
+                "mermaid_diagram": null,
+                "traceability_rows": [
+                    {
+                        "requirement": "FR-003 / KAN-4 Business Rule: Authenticated users may update an order while its status remains New",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs (UpdateOrder status == New check and [Authorize]), OrderApi/Models/Order.cs (Status), OrderApi/Program.cs (FR-001 JWT dependency).",
+                        "verification": "Draft tests TC-001, TC-005, TC-006, and TC-008 (drafted; not executed).",
+                        "status": "Draft Test Cases Created"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC1: Existing order updated successfully via PUT /api/orders/{id} with JSON body { quantity }",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs ([HttpPut(\"{id}\")] UpdateOrder), OrderApi/Models/UpdateOrderRequest.cs, OrderApi/Data/OrderDbContext.cs.",
+                        "verification": "Draft tests TC-001 and TC-007 (drafted; not executed).",
+                        "status": "Draft Test Cases Created"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC2: 404 returned if order not found",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs (lookup by id returning NotFound()).",
+                        "verification": "Draft test TC-003 (drafted; not executed).",
+                        "status": "Draft Test Cases Created"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC3: ModifiedDate updated",
+                        "implementation": "OrderApi/Models/Order.cs (DateTime? ModifiedDate), OrderApi/Migrations/ (new migration), OrderApi/Controllers/OrdersController.cs (ModifiedDate = DateTime.UtcNow).",
+                        "verification": "Draft tests TC-001 and TC-002 (drafted; not executed).",
+                        "status": "Draft Test Cases Created"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC4: Completed orders cannot be modified",
+                        "implementation": "OrderApi/Models/Order.cs (Status), OrderApi/Migrations/ (new migration), OrderApi/Controllers/OrdersController.cs (reject Completed/non-New status updates).",
+                        "verification": "Draft test TC-004 (drafted; not executed).",
+                        "status": "Draft Test Cases Created"
+                    }
+                ]
+            },
+            "code_diff": null
+        },
+        {
+            "id": "traceability_matrix",
+            "name": "Traceability Matrix",
+            "status": "completed",
+            "approval_status": "pending",
+            "output": "Traceability Matrix draft for FR-003 Edit Order (Jira KAN-4, Confluence page 98450) in https://github.com/harendra23/ordersolution. Links all validated FR-003 business rules, API contract expectations, and acceptance criteria (AC1-AC4) to impacted repository files and draft unit test cases (TC-001 through TC-008). Because code_diff is null and no tests have been executed, all rows remain pending implementation and verification.",
+            "artifact": {
+                "summary": "Traceability Matrix draft for FR-003 Edit Order (Jira KAN-4, Confluence page 98450) in https://github.com/harendra23/ordersolution. Links all validated FR-003 business rules, API contract expectations, and acceptance criteria (AC1-AC4) to impacted repository files and draft unit test cases (TC-001 through TC-008). Because code_diff is null and no tests have been executed, all rows remain pending implementation and verification.",
+                "sections": [
+                    {
+                        "heading": "Traceability Overview and Scope",
+                        "summary": "Scope covers FR-003 Edit Order (KAN-4, Confluence page 98450), which scored 100% alignment in requirement validation. Unrelated requirements on Confluence page 98450 (FR-001, FR-002, FR-004, FR-005) are excluded except where FR-001 JWT authentication is a cross-cutting dependency for authenticated access.",
+                        "items": [
+                            "Source requirements: Jira KAN-4 and Confluence page 98450 section FR-003 Edit Order (PUT /api/orders/{id}).",
+                            "Implementation evidence: Repository Impact Analysis for OrderApi/Controllers/OrdersController.cs, OrderApi/Models/Order.cs, OrderApi/Data/OrderDbContext.cs, OrderApi/Migrations/, OrderApi/Program.cs, and proposed OrderApi/Models/UpdateOrderRequest.cs.",
+                            "Verification evidence: Draft Unit Tests TC-001 through TC-008 targeting proposed test project OrderApi.Tests using EF Core InMemory OrderDbContext.",
+                            "Execution status: Code generation diff (code_diff) is null and all unit tests are unexecuted drafts."
+                        ]
+                    },
+                    {
+                        "heading": "Traceability Matrix Rows",
+                        "summary": "Readable requirement-to-implementation-to-verification mapping corresponding to the structured traceability_rows field.",
+                        "items": [
+                            "Row 1 | Requirement: FR-003 / KAN-4 Business Rule (Authenticated users may update an order while its status remains New) | Implementation: OrderApi/Controllers/OrdersController.cs (proposed UpdateOrder status == New check and [Authorize]), OrderApi/Models/Order.cs (proposed Status defaulting to New), OrderApi/Program.cs (FR-001 JWT middleware dependency) | Verification: Draft tests TC-001, TC-005, TC-006, and TC-008 in proposed OrderApi.Tests (not executed) | Status: Pending Implementation (Code Diff Null; FR-001 Auth Dependency).",
+                            "Row 2 | Requirement: FR-003 / KAN-4 AC1 & API Contract (Existing order updated successfully via PUT /api/orders/{id} with JSON body { quantity }) | Implementation: OrderApi/Controllers/OrdersController.cs (proposed [HttpPut(\"{id}\")] UpdateOrder), OrderApi/Models/UpdateOrderRequest.cs (proposed DTO), OrderApi/Data/OrderDbContext.cs (existing Orders DbSet) | Verification: Draft tests TC-001 and TC-007 in proposed OrderApi.Tests (not executed) | Status: Pending Implementation (Code Diff Null; Draft Tests Only).",
+                            "Row 3 | Requirement: FR-003 / KAN-4 AC2 (404 returned if order not found) | Implementation: OrderApi/Controllers/OrdersController.cs (proposed lookup by id in OrderDbContext returning NotFound(), matching DeleteOrder) | Verification: Draft test TC-003 in proposed OrderApi.Tests (not executed) | Status: Pending Implementation (Code Diff Null; Draft Tests Only).",
+                            "Row 4 | Requirement: FR-003 / KAN-4 AC3 (ModifiedDate updated) | Implementation: OrderApi/Models/Order.cs (proposed DateTime? ModifiedDate), OrderApi/Migrations/ and OrderDbContextModelSnapshot.cs (proposed EF Core migration), OrderApi/Controllers/OrdersController.cs (set ModifiedDate = DateTime.UtcNow) | Verification: Draft tests TC-001 and TC-002 in proposed OrderApi.Tests (not executed) | Status: Pending Implementation (Code Diff Null; Draft Tests Only).",
+                            "Row 5 | Requirement: FR-003 / KAN-4 AC4 (Completed orders cannot be modified) | Implementation: OrderApi/Models/Order.cs (proposed Status), OrderApi/Migrations/ and OrderDbContextModelSnapshot.cs (proposed EF Core migration), OrderApi/Controllers/OrdersController.cs (reject Completed or non-New orders) | Verification: Draft test TC-004 in proposed OrderApi.Tests (not executed) | Status: Pending Implementation (HTTP 400 vs 409 Ambiguity; Draft Tests Only)."
+                        ]
+                    },
+                    {
+                        "heading": "Evidence Gaps, Limitations, and Unresolved Dependencies",
+                        "summary": "Limitations identified across the supplied workflow context and prior artifacts that affect full traceability closure.",
+                        "items": [
+                            "Missing intermediate artifacts: Technical Specification, Architecture Design, Task Breakdown, and a generated code_diff (currently null) were not supplied in prior_artifacts, so implementation links reflect planned targets from Repository Impact Analysis rather than applied code.",
+                            "No automated tests executed: No test project or .sln file exists in the repository snapshot; TC-001 through TC-008 are unexecuted draft specifications.",
+                            "Authentication dependency (FR-001): OrderApi/Program.cs and OrderApi.csproj do not configure JWT bearer authentication in the snapshot, blocking verification of authenticated-only access (TC-008).",
+                            "Specification ambiguities: HTTP 400 Bad Request vs HTTP 409 Conflict for AC4 rejection, positive quantity validation (TC-007), whether fields beyond quantity are editable, TotalAmount recalculation, and Order.Id type (Guid vs int) remain open for confirmation.",
+                            "Snapshot exclusions: bin/, obj/, and appsettings.Development.json were excluded by .gitignore/snapshot limits."
+                        ]
+                    }
+                ],
+                "mermaid_diagram": null,
+                "traceability_rows": [
+                    {
+                        "requirement": "FR-003 / KAN-4 Business Rule: Authenticated users may update an order while its status remains New",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs (proposed UpdateOrder status == New check and [Authorize]); OrderApi/Models/Order.cs (proposed Status defaulting to New); OrderApi/Program.cs (missing FR-001 JWT auth middleware dependency).",
+                        "verification": "Draft unit tests TC-001, TC-005, TC-006, and TC-008 in proposed OrderApi.Tests (drafted; not executed).",
+                        "status": "Pending Implementation (Code Diff Null; FR-001 Auth Dependency)"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC1 & API Contract: Existing order updated successfully via PUT /api/orders/{id} with JSON body { quantity }",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs (proposed [HttpPut(\"{id}\")] UpdateOrder); OrderApi/Models/UpdateOrderRequest.cs (proposed request DTO); OrderApi/Data/OrderDbContext.cs (existing Orders DbSet).",
+                        "verification": "Draft unit tests TC-001 and TC-007 in proposed OrderApi.Tests (drafted; not executed).",
+                        "status": "Pending Implementation (Code Diff Null; Draft Tests Only)"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC2: 404 returned if order not found",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs (proposed UpdateOrder lookup by id in OrderDbContext returning NotFound(), matching existing DeleteOrder pattern).",
+                        "verification": "Draft unit test TC-003 in proposed OrderApi.Tests (drafted; not executed).",
+                        "status": "Pending Implementation (Code Diff Null; Draft Tests Only)"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC3: ModifiedDate updated",
+                        "implementation": "OrderApi/Models/Order.cs (proposed DateTime? ModifiedDate); OrderApi/Migrations/ and OrderApi/Migrations/OrderDbContextModelSnapshot.cs (proposed EF Core migration); OrderApi/Controllers/OrdersController.cs (proposed ModifiedDate = DateTime.UtcNow).",
+                        "verification": "Draft unit tests TC-001 and TC-002 in proposed OrderApi.Tests (drafted; not executed).",
+                        "status": "Pending Implementation (Code Diff Null; Draft Tests Only)"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC4: Completed orders cannot be modified",
+                        "implementation": "OrderApi/Models/Order.cs (proposed Status property); OrderApi/Migrations/ and OrderApi/Migrations/OrderDbContextModelSnapshot.cs (proposed EF Core migration); OrderApi/Controllers/OrdersController.cs (proposed guard rejecting Completed or non-New orders).",
+                        "verification": "Draft unit test TC-004 in proposed OrderApi.Tests (drafted; not executed).",
+                        "status": "Pending Implementation (HTTP 400 vs 409 Ambiguity; Draft Tests Only)"
+                    }
+                ]
+            },
+            "code_diff": null
+        },
+        {
+            "id": "pull_request",
+            "name": "Pull Request",
+            "status": "completed",
+            "approval_status": "pending",
+            "output": "Pull Request draft for FR-003 Edit Order (Jira KAN-4, Confluence page 98450) targeting https://github.com/harendra23/ordersolution. This is a draft artifact only; no branch, commit, or PR has been created, and code_diff is currently null pending code generation and human review.",
+            "artifact": {
+                "summary": "Pull Request draft for FR-003 Edit Order (Jira KAN-4, Confluence page 98450) targeting https://github.com/harendra23/ordersolution. This is a draft artifact only; no branch, commit, or PR has been created, and code_diff is currently null pending code generation and human review.",
+                "sections": [
+                    {
+                        "heading": "Proposed Title",
+                        "summary": "Draft PR title aligned with Jira KAN-4 and Confluence FR-003.",
+                        "items": [
+                            "[KAN-4] FR-003: Implement Edit Order endpoint (PUT /api/orders/{id})"
+                        ]
+                    },
+                    {
+                        "heading": "Summary",
+                        "summary": "Summarizes the intended scope, requirements, and current workflow state based on supplied artifacts.",
+                        "items": [
+                            "Implements FR-003 Edit Order (Jira KAN-4, Confluence page 98450; 100% requirement alignment score) to allow authenticated users to update an order via PUT /api/orders/{id} with JSON body { \"quantity\": 5 } while the order status remains New.",
+                            "Enforces acceptance criteria AC1 (update existing order), AC2 (return HTTP 404 if order not found), AC3 (update ModifiedDate), and AC4 (reject modification of Completed or non-New orders).",
+                            "Limitation: Prior artifacts indicate code_diff is null and Technical Specification, Architecture Design, and Task Breakdown artifacts were not supplied in workflow_context; the change list below reflects planned targets from Repository Impact Analysis, Unit Tests, and Traceability Matrix rather than applied diffs."
+                        ]
+                    },
+                    {
+                        "heading": "Change List",
+                        "summary": "Planned repository changes identified in prior impact analysis, unit test drafts, and traceability artifacts (no code_diff generated or applied yet).",
+                        "items": [
+                            "OrderApi/Controllers/OrdersController.cs: Add [HttpPut(\"{id}\")] UpdateOrder action to look up the order in OrderDbContext, return NotFound() (HTTP 404) when missing (AC2), reject Completed or non-New orders (AC4), update Quantity and ModifiedDate = DateTime.UtcNow (AC1, AC3), and enforce [Authorize] once FR-001 JWT authentication is enabled.",
+                            "OrderApi/Models/UpdateOrderRequest.cs: Add request DTO carrying the quantity field per the PUT /api/orders/{id} API contract.",
+                            "OrderApi/Models/Order.cs: Ensure Status defaults to New and add nullable DateTime? ModifiedDate property to support AC3 and AC4.",
+                            "OrderApi/Migrations/ and OrderApi/Migrations/OrderDbContextModelSnapshot.cs: Add EF Core migration for Order Status and ModifiedDate schema updates.",
+                            "OrderApi/Data/OrderDbContext.cs: Use existing Orders DbSet for order lookup and persistence.",
+                            "OrderApi/Program.cs: Cross-cutting dependency on FR-001 JWT authentication middleware to enforce authenticated-only access to PUT /api/orders/{id}.",
+                            "OrderApi.Tests/ (proposed new test project): Add unexecuted unit test suite covering TC-001 through TC-008 using isolated EF Core InMemory OrderDbContext instances."
+                        ]
+                    },
+                    {
+                        "heading": "Test Plan",
+                        "summary": "Unexecuted draft unit test plan from the Unit Tests artifact; no automated tests have been executed and no .sln or test project exists in the repository snapshot.",
+                        "items": [
+                            "TC-001 [FR-003 / KAN-4 AC1, AC3]: Verify UpdateOrder updates Quantity to 5 and sets ModifiedDate (UTC) on an existing order with Status = New, preserving CreatedDate and Status.",
+                            "TC-002 [FR-003 / KAN-4 AC3]: Verify subsequent UpdateOrder calls advance ModifiedDate without altering CreatedDate.",
+                            "TC-003 [FR-003 / KAN-4 AC2]: Verify UpdateOrder returns HTTP 404 NotFound when no order matches the route id.",
+                            "TC-004 [FR-003 / KAN-4 AC4]: Verify UpdateOrder rejects updates to orders with Status = Completed (HTTP 400 or 409 pending resolution) and leaves Quantity and ModifiedDate unchanged.",
+                            "TC-005 [FR-003 / KAN-4 Business Rule]: Verify UpdateOrder rejects updates to orders with non-New statuses (such as Processing or Cancelled).",
+                            "TC-006 [FR-003 / KAN-4 Model Defaulting]: Verify newly instantiated Order entities default Status to New and ModifiedDate to null.",
+                            "TC-007 [FR-003 / KAN-4 Quantity Validation]: Verify non-positive Quantity values (0 or -1) return HTTP 400 Bad Request if FR-002 quantity validation applies to PUT.",
+                            "TC-008 [FR-003 / KAN-4 & FR-001 Auth Dependency]: Verify unauthenticated PUT /api/orders/{id} requests return HTTP 401 Unauthorized once FR-001 JWT middleware is configured in OrderApi/Program.cs."
+                        ]
+                    },
+                    {
+                        "heading": "Review Risks",
+                        "summary": "Open questions, missing evidence, and cross-cutting dependencies requiring human review prior to code generation and merge.",
+                        "items": [
+                            "Missing code_diff and intermediate artifacts: code_diff is null and Technical Specification, Architecture Design, and Task Breakdown were absent from prior_artifacts, so no actual source diff has been validated or applied.",
+                            "No executed tests or solution file: No test project or .sln file was present in the repository snapshot; all test cases (TC-001 through TC-008) are unverified drafts.",
+                            "FR-001 authentication dependency: OrderApi/Program.cs and OrderApi.csproj do not configure JWT bearer authentication in the snapshot, leaving authenticated-user enforcement blocked until FR-001 is implemented.",
+                            "Status code ambiguity (AC4): Exact HTTP status code for rejecting Completed or non-New orders (HTTP 400 Bad Request vs HTTP 409 Conflict) is unresolved.",
+                            "Payload and calculation scope: Confirm whether Quantity is the only editable field, whether Quantity > 0 validation applies on PUT, whether TotalAmount (Quantity * UnitPrice) must be recalculated, and verify Order.Id type (Guid vs int).",
+                            "Snapshot exclusions: bin/, obj/, and appsettings.Development.json were omitted from the bounded repository snapshot."
+                        ]
+                    }
+                ],
+                "mermaid_diagram": null,
+                "traceability_rows": [
+                    {
+                        "requirement": "FR-003 / KAN-4 Business Rule: Authenticated users may update an order while its status remains New",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs (proposed UpdateOrder status == New check and [Authorize]); OrderApi/Models/Order.cs (proposed Status defaulting to New); OrderApi/Program.cs (FR-001 JWT auth middleware dependency).",
+                        "verification": "Draft unit tests TC-001, TC-005, TC-006, and TC-008 in proposed OrderApi.Tests (not executed).",
+                        "status": "Pending Implementation (Code Diff Null; FR-001 Auth Dependency)"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC1 & API Contract: Existing order updated successfully via PUT /api/orders/{id} with JSON body { quantity }",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs (proposed [HttpPut(\"{id}\")] UpdateOrder); OrderApi/Models/UpdateOrderRequest.cs (proposed DTO); OrderApi/Data/OrderDbContext.cs (existing Orders DbSet).",
+                        "verification": "Draft unit tests TC-001 and TC-007 in proposed OrderApi.Tests (not executed).",
+                        "status": "Pending Implementation (Code Diff Null; Draft Tests Only)"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC2: 404 returned if order not found",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs (proposed UpdateOrder lookup by id returning NotFound()).",
+                        "verification": "Draft unit test TC-003 in proposed OrderApi.Tests (not executed).",
+                        "status": "Pending Implementation (Code Diff Null; Draft Tests Only)"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC3: ModifiedDate updated",
+                        "implementation": "OrderApi/Models/Order.cs (proposed DateTime? ModifiedDate); OrderApi/Migrations/ and OrderDbContextModelSnapshot.cs (proposed EF Core migration); OrderApi/Controllers/OrdersController.cs (set ModifiedDate = DateTime.UtcNow).",
+                        "verification": "Draft unit tests TC-001 and TC-002 in proposed OrderApi.Tests (not executed).",
+                        "status": "Pending Implementation (Code Diff Null; Draft Tests Only)"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC4: Completed orders cannot be modified",
+                        "implementation": "OrderApi/Models/Order.cs (proposed Status); OrderApi/Migrations/ and OrderDbContextModelSnapshot.cs (proposed EF Core migration); OrderApi/Controllers/OrdersController.cs (reject Completed or non-New orders).",
+                        "verification": "Draft unit test TC-004 in proposed OrderApi.Tests (not executed).",
+                        "status": "Pending Implementation (HTTP 400 vs 409 Ambiguity; Draft Tests Only)"
+                    }
+                ]
+            },
+            "code_diff": null
+        },
+        {
+            "id": "unit_tests",
+            "name": "Unit Tests",
+            "status": "completed",
+            "approval_status": "pending",
+            "output": "Unit Tests Draft for FR-003 Edit Order (Jira KAN-4, Confluence page 98450): Defines proposed unit test cases for OrderApi PUT /api/orders/{id} covering AC1-AC4, the New-status business rule, authentication dependency, and boundary conditions. These are unexecuted draft specifications grounded in the requirement sources, Repository Impact Analysis, and Technical Specification.",
+            "artifact": {
+                "summary": "Unit Tests Draft for FR-003 Edit Order (Jira KAN-4, Confluence page 98450): Defines proposed unit test cases for OrderApi PUT /api/orders/{id} covering AC1-AC4, the New-status business rule, authentication dependency, and boundary conditions. These are unexecuted draft specifications grounded in the requirement sources, Repository Impact Analysis, and Technical Specification.",
+                "sections": [
+                    {
+                        "heading": "Test Scope and Setup Strategy",
+                        "summary": "Proposed test harness and isolation approach for OrderApi since no test project exists in the repository snapshot.",
+                        "items": [
+                            "Target project: Proposed new xUnit test project OrderApi.Tests referencing OrderApi (no existing test project or .sln file was present in the repository snapshot).",
+                            "System under test: OrderApi/Controllers/OrdersController.cs (UpdateOrder action for PUT /api/orders/{id}), OrderApi/Models/Order.cs, OrderApi/Models/UpdateOrderRequest.cs, and OrderApi/Data/OrderDbContext.cs.",
+                            "Test double strategy: Use an isolated EF Core InMemory OrderDbContext per test case so each test runs against a clean database state without touching PostgreSQL or OrderApi/appsettings.json.",
+                            "Execution status: Draft test specifications only; no code has been generated or executed and no tests are claimed to have passed."
+                        ]
+                    },
+                    {
+                        "heading": "Proposed Unit Test Cases",
+                        "summary": "Draft test cases detailing setup, action, and expected result with requirement traceability.",
+                        "items": [
+                            "TC-01 [FR-003 / KAN-4 AC1, AC3] Update existing order in New status succeeds and sets ModifiedDate | Setup: Seed OrderDbContext with an Order whose Id exists, Status is New, Quantity is 2, CreatedDate is a past UTC timestamp, and ModifiedDate is null; construct UpdateOrderRequest with quantity = 5. | Action: Invoke OrdersController.UpdateOrder(id, request). | Expected Result: Returns HTTP 200 OK (or 2xx response with updated Order); persisted Order in OrderDbContext has Quantity = 5, ModifiedDate populated with current UTC timestamp, and CreatedDate and Status (New) unchanged.",
+                            "TC-02 [FR-003 / KAN-4 AC2] Update non-existent order returns HTTP 404 | Setup: Initialize an empty OrderDbContext (or seed unrelated orders) and generate a non-existent order id; construct UpdateOrderRequest with quantity = 5. | Action: Invoke OrdersController.UpdateOrder(missingId, request). | Expected Result: Returns NotFoundResult (HTTP 404) matching existing DeleteOrder behavior, and no records are added or modified in OrderDbContext.",
+                            "TC-03 [FR-003 / KAN-4 AC4] Completed order cannot be modified | Setup: Seed OrderDbContext with an existing Order whose Status is Completed, Quantity is 3, and ModifiedDate is a known timestamp (or null); construct UpdateOrderRequest with quantity = 5. | Action: Invoke OrdersController.UpdateOrder(id, request). | Expected Result: Request is rejected with the agreed client/conflict error status (HTTP 400 BadRequest or HTTP 409 Conflict, pending resolution of Technical Specification open question), and persisted Quantity and ModifiedDate remain unchanged.",
+                            "TC-04 [FR-003 / KAN-4 Business Rule] Order in non-New status cannot be modified | Setup: Seed OrderDbContext with an existing Order whose Status is neither New nor Completed (e.g., InProgress or Cancelled) and Quantity is 3; construct UpdateOrderRequest with quantity = 5. | Action: Invoke OrdersController.UpdateOrder(id, request). | Expected Result: Request is rejected without updating Quantity or ModifiedDate in OrderDbContext.",
+                            "TC-05 [FR-003 / KAN-4 AC3] Subsequent update refreshes ModifiedDate and preserves CreatedDate | Setup: Seed OrderDbContext with an Order in Status = New, CreatedDate = T1, and ModifiedDate = T2 (where T2 > T1); construct UpdateOrderRequest with quantity = 8. | Action: Invoke OrdersController.UpdateOrder(id, request). | Expected Result: Update succeeds, Order.Quantity becomes 8, Order.ModifiedDate is updated to a timestamp >= T2, and Order.CreatedDate remains equal to T1.",
+                            "TC-06 [FR-003 / KAN-4 Open Question - Quantity Validation] Reject invalid quantity payload | Setup: Seed OrderDbContext with an Order in Status = New and Quantity = 2; construct UpdateOrderRequest with quantity = 0 (and a second variant with quantity = -1). | Action: Invoke OrdersController.UpdateOrder(id, request) or validate ModelState/DataAnnotations on UpdateOrderRequest. | Expected Result: Conditional on Technical Specification confirmation of Quantity > 0 validation: returns HTTP 400 BadRequest (or ModelState error) and leaves persisted Quantity and ModifiedDate unchanged.",
+                            "TC-07 [FR-003 / KAN-4 Business Rule & FR-001 Dependency] Endpoint enforces authenticated user access | Setup: Inspect OrdersController.UpdateOrder (or OrdersController class) metadata for [Authorize], or simulate an unauthenticated HttpContext once FR-001 JWT authentication is configured in OrderApi/Program.cs. | Action: Check authorization attributes / submit unauthenticated PUT /api/orders/{id} call in host/integration test once FR-001 is present. | Expected Result: Conditional on FR-001 JWT readiness: UpdateOrder requires an authenticated user and unauthenticated requests are rejected with HTTP 401 Unauthorized.",
+                            "TC-08 [FR-003 / KAN-4 Open Question - TotalAmount] Verify TotalAmount consistency on quantity update | Setup: Seed OrderDbContext with an Order in Status = New, Quantity = 2, UnitPrice = 100, and TotalAmount = 200; construct UpdateOrderRequest with quantity = 5. | Action: Invoke OrdersController.UpdateOrder(id, request). | Expected Result: Conditional on Technical Specification confirmation: if recalculation is required, Order.TotalAmount updates to 500 (Quantity * UnitPrice); otherwise confirm expected unchanged behavior."
+                        ]
+                    },
+                    {
+                        "heading": "Evidence Limitations and Unresolved Assumptions",
+                        "summary": "Gaps identified from supplied sources and prior artifacts that affect finalizing executable tests.",
+                        "items": [
+                            "Upstream artifacts absent: Architecture Design, Task Breakdown, and Code Generation diff were not provided in prior_artifacts, so exact controller method signatures, action return types, and status codes are inferred from the Technical Specification and Repository Impact Analysis.",
+                            "Unresolved HTTP status code for AC4: Technical Specification leaves open whether modifying a Completed or non-New order returns HTTP 400 Bad Request or HTTP 409 Conflict (TC-03 and TC-04 assertions depend on this decision).",
+                            "Unresolved field and calculation rules: Technical Specification leaves open whether Quantity > 0 validation, TotalAmount recalculation, or additional editable fields apply to PUT /api/orders/{id} (affecting TC-06 and TC-08).",
+                            "Authentication dependency (FR-001): Neither OrderApi/Program.cs nor OrderApi.csproj currently configures JWT bearer authentication, so full 401 enforcement testing in TC-07 depends on FR-001 implementation.",
+                            "Order.Id type confirmation: Technical Specification notes confirming Order.Id type (Guid vs int) from existing Order.cs/OrdersController.cs usage; test setup assumes the confirmed Order.Id type.",
+                            "Snapshot exclusions: Repository snapshot excluded appsettings.Development.json, bin/, and obj/, and contained no existing test project."
+                        ]
+                    }
+                ],
+                "mermaid_diagram": null,
+                "traceability_rows": [
+                    {
+                        "requirement": "FR-003 / KAN-4 Business Rule: Authenticated users may update an order while its status remains New",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs (UpdateOrder status == New guard and auth attribute), OrderApi/Models/Order.cs (Status), OrderApi/Program.cs (FR-001 JWT middleware dependency).",
+                        "verification": "Draft unit tests TC-01, TC-04, and TC-07 (validating New-status updates succeed, non-New updates are rejected, and authenticated access is enforced once FR-001 is configured).",
+                        "status": "Drafted - Not Executed"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC1: Existing order updated successfully via PUT /api/orders/{id} with { quantity }",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs ([HttpPut(\"{id}\")] UpdateOrder), OrderApi/Models/UpdateOrderRequest.cs, OrderApi/Data/OrderDbContext.cs.",
+                        "verification": "Draft unit tests TC-01 (persisted Quantity updated to 5) and conditional TC-06 / TC-08 (quantity validation and TotalAmount consistency).",
+                        "status": "Drafted - Not Executed"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC2: 404 returned if order not found",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs (lookup by id returning NotFound()).",
+                        "verification": "Draft unit test TC-02 asserting NotFoundResult (HTTP 404) and no database modifications when id does not exist.",
+                        "status": "Drafted - Not Executed"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC3: ModifiedDate updated",
+                        "implementation": "OrderApi/Models/Order.cs (DateTime? ModifiedDate), OrderApi/Migrations/ (new migration), OrderApi/Controllers/OrdersController.cs (set ModifiedDate = DateTime.UtcNow).",
+                        "verification": "Draft unit tests TC-01 (initial ModifiedDate population) and TC-05 (subsequent ModifiedDate update while preserving CreatedDate).",
+                        "status": "Drafted - Not Executed"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC4: Completed orders cannot be modified",
+                        "implementation": "OrderApi/Models/Order.cs (Status), OrderApi/Migrations/ (new migration), OrderApi/Controllers/OrdersController.cs (reject non-New / Completed orders).",
+                        "verification": "Draft unit test TC-03 verifying Status = Completed order update is rejected and Quantity/ModifiedDate remain unchanged.",
+                        "status": "Drafted - Not Executed"
+                    }
+                ]
+            },
+            "code_diff": null
+        },
+        {
+            "id": "traceability_matrix",
+            "name": "Traceability Matrix",
+            "status": "completed",
+            "approval_status": "pending",
+            "output": "Traceability Matrix draft for FR-003 Edit Order (Jira KAN-4, Confluence page 98450): Maps the FR-003 business requirement, PUT /api/orders/{id} API contract, and acceptance criteria AC1 through AC4 to planned OrderApi implementation areas and planned unit test verifications grounded in the Repository Impact Analysis and Technical Specification.",
+            "artifact": {
+                "summary": "Traceability Matrix draft for FR-003 Edit Order (Jira KAN-4, Confluence page 98450): Maps the FR-003 business requirement, PUT /api/orders/{id} API contract, and acceptance criteria AC1 through AC4 to planned OrderApi implementation areas and planned unit test verifications grounded in the Repository Impact Analysis and Technical Specification.",
+                "sections": [
+                    {
+                        "heading": "Traceability Matrix",
+                        "summary": "End-to-end mapping from KAN-4 and Confluence FR-003 requirements to planned OrderApi components and verification coverage.",
+                        "items": [
+                            "FR-003 / KAN-4 Business Requirement (Authenticated users may update an order while its status remains New) | Implementation: OrderApi/Controllers/OrdersController.cs (UpdateOrder with Status == New guard and authorization alignment), OrderApi/Models/Order.cs (Status property), OrderApi/Program.cs (FR-001 JWT middleware dependency) | Verification: Planned unit test in OrderApi.Tests/ verifying update succeeds when Status is New and is rejected when Status is not New or user is unauthenticated | Status: Specified - Pending Implementation and Tests",
+                            "FR-003 / KAN-4 API Contract (PUT /api/orders/{id} with JSON body { quantity }) | Implementation: OrderApi/Controllers/OrdersController.cs ([HttpPut(\"{id}\")] UpdateOrder), OrderApi/Models/UpdateOrderRequest.cs (new DTO accepting quantity), OrderApi/Data/OrderDbContext.cs | Verification: Planned unit test in OrderApi.Tests/ submitting PUT /api/orders/{id} request payload with valid order id and quantity | Status: Specified - Pending Implementation and Tests",
+                            "FR-003 / KAN-4 AC1 (Existing order updated successfully) | Implementation: OrderApi/Controllers/OrdersController.cs (UpdateOrder updating Quantity and saving via OrderDbContext), OrderApi/Models/UpdateOrderRequest.cs | Verification: Planned unit test in OrderApi.Tests/ calling UpdateOrder for an existing New order and asserting updated Quantity persisted in OrderDbContext | Status: Specified - Pending Implementation and Tests",
+                            "FR-003 / KAN-4 AC2 (404 returned if order not found) | Implementation: OrderApi/Controllers/OrdersController.cs (OrderDbContext lookup by id returning NotFound() matching DeleteOrder pattern) | Verification: Planned unit test in OrderApi.Tests/ calling UpdateOrder with a non-existent id and asserting NotFoundResult (HTTP 404) | Status: Specified - Pending Implementation and Tests",
+                            "FR-003 / KAN-4 AC3 (ModifiedDate updated) | Implementation: OrderApi/Models/Order.cs (DateTime? ModifiedDate), OrderApi/Migrations/ (new EF Core migration and updated OrderDbContextModelSnapshot.cs), OrderApi/Controllers/OrdersController.cs (set ModifiedDate = DateTime.UtcNow while preserving CreatedDate) | Verification: Planned unit test in OrderApi.Tests/ asserting ModifiedDate is populated or updated on PUT while CreatedDate remains unchanged | Status: Specified - Pending Implementation and Tests",
+                            "FR-003 / KAN-4 AC4 (Completed orders cannot be modified) | Implementation: OrderApi/Models/Order.cs (Status property), OrderApi/Migrations/ (new EF Core migration adding Status column), OrderApi/Controllers/OrdersController.cs (guard rejecting Completed or non-New order updates) | Verification: Planned unit test in OrderApi.Tests/ with Status = Completed asserting update rejection and unchanged Quantity and ModifiedDate | Status: Specified - Pending Implementation and Tests"
+                        ]
+                    },
+                    {
+                        "heading": "Evidence Scope and Limitations",
+                        "summary": "Boundaries, missing downstream artifacts, and open questions affecting traceability status.",
+                        "items": [
+                            "Missing downstream artifacts: Architecture Design, Task Breakdown, Code Generation diff, and Unit Tests artifacts were not present in prior_artifacts, so implementation locations and test references are traced from the Repository Impact Analysis and Technical Specification rather than generated code or test files.",
+                            "Repository snapshot exclusions: The snapshot excludes appsettings.Development.json, bin/, and obj/, and contains no .sln file or existing automated test project.",
+                            "Cross-cutting dependency on FR-001: OrderApi/Program.cs and OrderApi.csproj do not currently configure JWT authentication middleware, leaving [Authorize] enforcement dependent on FR-001 coordination.",
+                            "Open specification items: Confirmation is pending on the HTTP error status code for AC4 (400 Bad Request vs 409 Conflict), whether fields other than quantity are editable, whether TotalAmount recalculates when Quantity changes, Quantity > 0 validation on PUT, and Order.Id type and Status backfill for existing PostgreSQL rows."
+                        ]
+                    }
+                ],
+                "mermaid_diagram": null,
+                "traceability_rows": [
+                    {
+                        "requirement": "FR-003 / KAN-4 Business Requirement: Authenticated users may update an order while its status remains New",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs (UpdateOrder with Status == New guard and authorization alignment), OrderApi/Models/Order.cs (Status property), OrderApi/Program.cs (FR-001 JWT dependency)",
+                        "verification": "Planned unit test in OrderApi.Tests/ verifying update succeeds when Status is New and is rejected when Status is not New or unauthenticated",
+                        "status": "Specified - Pending Implementation and Tests"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 API Contract: PUT /api/orders/{id} accepting JSON body { quantity }",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs ([HttpPut(\"{id}\")] UpdateOrder), OrderApi/Models/UpdateOrderRequest.cs (new DTO), OrderApi/Data/OrderDbContext.cs",
+                        "verification": "Planned unit test in OrderApi.Tests/ submitting PUT /api/orders/{id} request with valid id and quantity payload",
+                        "status": "Specified - Pending Implementation and Tests"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC1: Existing order updated successfully",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs (UpdateOrder persisting Quantity via OrderDbContext), OrderApi/Models/UpdateOrderRequest.cs",
+                        "verification": "Planned unit test in OrderApi.Tests/ submitting valid PUT payload for existing New order and verifying persisted Quantity update in OrderDbContext",
+                        "status": "Specified - Pending Implementation and Tests"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC2: 404 returned if order not found",
+                        "implementation": "OrderApi/Controllers/OrdersController.cs (lookup by id in OrderDbContext returning NotFound())",
+                        "verification": "Planned unit test in OrderApi.Tests/ calling UpdateOrder with non-existent id and asserting NotFoundResult (HTTP 404)",
+                        "status": "Specified - Pending Implementation and Tests"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC3: ModifiedDate updated",
+                        "implementation": "OrderApi/Models/Order.cs (DateTime? ModifiedDate), OrderApi/Migrations/ (new EF Core migration and OrderDbContextModelSnapshot.cs), OrderApi/Controllers/OrdersController.cs (set ModifiedDate = DateTime.UtcNow)",
+                        "verification": "Planned unit test in OrderApi.Tests/ asserting ModifiedDate is populated or updated on PUT while CreatedDate remains unchanged",
+                        "status": "Specified - Pending Implementation and Tests"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC4: Completed orders cannot be modified",
+                        "implementation": "OrderApi/Models/Order.cs (Status property), OrderApi/Migrations/ (new EF Core migration), OrderApi/Controllers/OrdersController.cs (reject non-New and Completed order updates)",
+                        "verification": "Planned unit test in OrderApi.Tests/ with order Status = Completed asserting rejection response and unchanged Quantity and ModifiedDate",
+                        "status": "Specified - Pending Implementation and Tests"
+                    }
+                ]
+            },
+            "code_diff": null
+        },
+        {
+            "id": "pull_request",
+            "name": "Pull Request",
+            "status": "completed",
+            "approval_status": "pending",
+            "output": "Draft Pull Request for KAN-4 (Confluence 98450, FR-003 Edit Order) proposing the PUT /api/orders/{id} endpoint and Order Status/ModifiedDate updates in OrderApi. This is a draft artifact only (no branch created or PR published) grounded in Requirement Validation (100% alignment), Repository Impact Analysis, and Technical Specification; intermediate Code Generation diffs, Unit Test drafts, Architecture Design, Task Breakdown, and Traceability Matrix artifacts were not supplied in prior_artifacts.",
+            "artifact": {
+                "summary": "Draft Pull Request for KAN-4 (Confluence 98450, FR-003 Edit Order) proposing the PUT /api/orders/{id} endpoint and Order Status/ModifiedDate updates in OrderApi. This is a draft artifact only (no branch created or PR published) grounded in Requirement Validation (100% alignment), Repository Impact Analysis, and Technical Specification; intermediate Code Generation diffs, Unit Test drafts, Architecture Design, Task Breakdown, and Traceability Matrix artifacts were not supplied in prior_artifacts.",
+                "sections": [
+                    {
+                        "heading": "Proposed Title",
+                        "summary": "Draft PR title referencing Jira issue KAN-4 and Confluence requirement FR-003.",
+                        "items": [
+                            "feat(OrderApi): implement FR-003 Edit Order endpoint PUT /api/orders/{id} (KAN-4)"
+                        ]
+                    },
+                    {
+                        "heading": "Summary",
+                        "summary": "Draft PR description summarizing business purpose, API contract, and scope boundaries for KAN-4 / FR-003.",
+                        "items": [
+                            "Implements FR-003 (KAN-4, Confluence page 98450) enabling authenticated users to update an existing order via PUT /api/orders/{id} while its status remains New.",
+                            "Enforces acceptance criteria AC1 (update existing order), AC2 (return HTTP 404 when order is not found), AC3 (update ModifiedDate), and AC4 (reject modifications to Completed or non-New orders).",
+                            "Reuses existing OrderDbContext persistence and NotFound() conventions in OrderApi/Controllers/OrdersController.cs while introducing a dedicated UpdateOrderRequest DTO ({ \"quantity\": 5 }) to prevent over-posting.",
+                            "Evidence limitation: prior_artifacts included only repository_impact_analysis and technical_specification; no unified code diff or executed test results exist in this workflow context, so all listed changes represent planned targets awaiting human review and code generation verification."
+                        ]
+                    },
+                    {
+                        "heading": "Change List",
+                        "summary": "Planned repository file modifications and additions identified by the Repository Impact Analysis and Technical Specification.",
+                        "items": [
+                            "Modify OrderApi/Models/Order.cs: add Status (string, initialized to New) and nullable ModifiedDate (DateTime?) properties.",
+                            "Add OrderApi/Models/UpdateOrderRequest.cs: new request DTO accepting quantity for PUT /api/orders/{id} to avoid binding Id, CreatedDate, or Status directly to the Order entity.",
+                            "Modify OrderApi/Controllers/OrdersController.cs: add [HttpPut(\"{id}\")] UpdateOrder action using OrderDbContext to return 404 NotFound when missing (AC2), reject Completed or non-New orders (AC4 / FR-003 business rule), update Quantity and ModifiedDate = DateTime.UtcNow (AC1, AC3), and persist changes.",
+                            "Add EF Core migration and update OrderApi/Migrations/OrderDbContextModelSnapshot.cs under OrderApi/Migrations/: add Status and ModifiedDate columns to the PostgreSQL Orders table so startup db.Database.Migrate() applies schema updates.",
+                            "Add OrderApi.Tests/: create a new automated unit test project (none exists in the repository snapshot) with draft tests covering AC1-AC4 and quantity validation.",
+                            "Explicitly unchanged/out of scope: OrderApi/Repositories/OrderRepository.cs (unused dead code), OrderApi/appsettings.json, OrderUI/Views/Home/Index.cshtml, and unrelated requirements FR-001, FR-002, FR-004, and FR-005."
+                        ]
+                    },
+                    {
+                        "heading": "Test Plan",
+                        "summary": "Verification plan mapped to KAN-4 / FR-003 acceptance criteria (tests have not been executed).",
+                        "items": [
+                            "AC1 (Successful update): Draft unit test submitting a valid PUT payload ({ \"quantity\": 5 }) for an existing order with Status = New and asserting Quantity is updated in OrderDbContext.",
+                            "AC2 (Order not found): Draft unit test calling UpdateOrder with a non-existent order id and asserting HTTP 404 NotFoundResult.",
+                            "AC3 (ModifiedDate updated): Draft unit test verifying ModifiedDate is populated/updated to UTC timestamp upon update while CreatedDate remains unchanged.",
+                            "AC4 (Completed orders immutable): Draft unit test with an order having Status = Completed (and non-New status) asserting rejection response and unchanged Quantity and ModifiedDate.",
+                            "Business Rule & Validation checks: Draft tests covering Quantity validation (e.g., Quantity > 0) and authorization behavior once FR-001 JWT authentication is integrated.",
+                            "Execution status: No code or tests were compiled or executed during this workflow; human review, code diff verification, and local dotnet test execution are required before committing or opening a live PR."
+                        ]
+                    },
+                    {
+                        "heading": "Review Risks",
+                        "summary": "Open technical questions, cross-cutting dependencies, and workflow/snapshot limitations requiring reviewer sign-off.",
+                        "items": [
+                            "Missing intermediate artifacts: Architecture Design, Task Breakdown, Code Generation unified diff, Unit Tests artifact, and Traceability Matrix were absent from prior_artifacts, so exact file diffs and method signatures remain unverified against compiled source.",
+                            "Authentication dependency (FR-001): Neither OrderApi/Program.cs nor OrderApi.csproj currently configures JWT bearer authentication; applying [Authorize] before FR-001 is implemented will break endpoint calls unless coordinated.",
+                            "HTTP status code ambiguity for AC4: Confirm whether attempting to modify a Completed or non-New order should return HTTP 400 Bad Request or HTTP 409 Conflict.",
+                            "Updatable fields and TotalAmount recalculation: Confirm whether Quantity is the only editable field (per KAN-4 example { \"quantity\": 5 }) or if CustomerName/ProductName/UnitPrice are editable, and whether TotalAmount must be recalculated as Quantity * UnitPrice on update.",
+                            "Validation and migration backfill: Confirm whether PUT /api/orders/{id} enforces Quantity > 0 (consistent with FR-002) returning HTTP 400, verify Order.Id route type consistency (Guid vs int), and verify existing PostgreSQL Orders rows are backfilled with Status = New in the migration.",
+                            "Snapshot exclusions: Repository snapshot excluded appsettings.Development.json, bin/, obj/, and contained no .sln file or existing test project."
+                        ]
+                    }
+                ],
+                "mermaid_diagram": null,
+                "traceability_rows": [
+                    {
+                        "requirement": "FR-003 / KAN-4 Business Rule: Authenticated users may update an order while its status remains New",
+                        "implementation": "Planned in OrderApi/Controllers/OrdersController.cs (Status == New guard and auth alignment), OrderApi/Models/Order.cs (Status), dependent on FR-001 JWT in OrderApi/Program.cs",
+                        "verification": "Planned unit tests for Status = New update success, non-New rejection, and unauthenticated rejection once FR-001 is present",
+                        "status": "Drafted - Pending Code Diff and Test Execution"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC1: Existing order updated successfully via PUT /api/orders/{id}",
+                        "implementation": "Planned in OrderApi/Controllers/OrdersController.cs ([HttpPut(\"{id}\")] UpdateOrder), OrderApi/Models/UpdateOrderRequest.cs, OrderApi/Data/OrderDbContext.cs",
+                        "verification": "Planned unit test verifying valid PUT request persists updated Quantity in OrderDbContext",
+                        "status": "Drafted - Pending Code Diff and Test Execution"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC2: 404 returned if order not found",
+                        "implementation": "Planned in OrderApi/Controllers/OrdersController.cs (NotFound() when order id lookup returns null)",
+                        "verification": "Planned unit test calling UpdateOrder with non-existent id and asserting NotFoundResult (404)",
+                        "status": "Drafted - Pending Code Diff and Test Execution"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC3: ModifiedDate updated",
+                        "implementation": "Planned in OrderApi/Models/Order.cs (DateTime? ModifiedDate), OrderApi/Migrations/, OrderApi/Controllers/OrdersController.cs (DateTime.UtcNow)",
+                        "verification": "Planned unit test asserting ModifiedDate updates on PUT while CreatedDate stays unchanged",
+                        "status": "Drafted - Pending Code Diff and Test Execution"
+                    },
+                    {
+                        "requirement": "FR-003 / KAN-4 AC4: Completed orders cannot be modified",
+                        "implementation": "Planned in OrderApi/Models/Order.cs (Status), OrderApi/Migrations/, OrderApi/Controllers/OrdersController.cs (reject Completed/non-New status)",
+                        "verification": "Planned unit test with Status = Completed order asserting rejection and unchanged entity fields",
+                        "status": "Drafted - Pending Code Diff and Test Execution"
+                    }
+                ]
+            },
+            "code_diff": null
+        }
+    ],
+    "branch_name": "feature/kan-4-kan-4",
+    "commit_sha": "3e8a611ac9ab58f8d733df14e94ba26aca612e04",
+    "pr_url": "https://github.com/harendra23/ordersolution/pull/1",
+    "completion_message": "Workflow completed successfully. Please review and merge the Pull Request before starting another task."
+}

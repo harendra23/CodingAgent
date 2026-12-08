@@ -1,4 +1,5 @@
 from typing import Annotated
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
 from mypy.state import state
@@ -25,14 +26,15 @@ router = APIRouter(prefix="/api/v1/requirements", tags=["requirements"])
 
 
 def get_requirements_service() -> RequirementsValidationService:
+    print("Creating RequirementsValidationService")
     settings = get_settings()
     try:
-        return RequirementsValidationService(settings, create_chat_model(settings))
+        return RequirementsValidationService(settings, create_chat_model(settings=settings))
     except ValueError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
 
-
 def get_validation_repository() -> RequirementValidationRepository:
+    print("Creating RequirementValidationRepository")
     settings = get_settings()
     return RequirementValidationRepository(get_session_factory(settings.database_url))
 
@@ -47,11 +49,13 @@ async def validate_requirements(
     ],
 ) -> RequirementsValidationResponse:
     try:
+        print(f"Validating requirements for Jira issue {request.jira_issue_key} and Confluence page {request.confluence_page_id}")
         assessment, jira_content, confluence_content = await service.validate_with_snapshot(
             request.jira_issue_key,
             request.confluence_page_id,
         )
-        trace = WorkflowTrace(state["run_id"])
+        run_id = str(uuid4())
+        trace = WorkflowTrace(run_id)
         trace.record(
                                 step_order=-1,
                                 step_id="requirement_validation",
@@ -60,7 +64,6 @@ async def validate_requirements(
                                 error=None,
                             )
     except RequirementSourceError as error:
-        trace = WorkflowTrace(state["run_id"])
         trace.record(
                                         step_order=-2,
                                         step_id="requirement_validation_error",
@@ -70,7 +73,6 @@ async def validate_requirements(
                                     )
         raise HTTPException(status_code=502, detail=str(error)) from error
     except ValueError as error:
-        trace = WorkflowTrace(state["run_id"])
         trace.record(
                                                step_order=-3,
                                                 step_id="requirement_validation_error",
@@ -89,7 +91,6 @@ async def validate_requirements(
             confluence_content,
         )
     except SQLAlchemyError as error:
-        trace = WorkflowTrace(state["run_id"])
         trace.record(
                         step_order=-4,
                         step_id="requirement_validation",
@@ -102,7 +103,6 @@ async def validate_requirements(
             detail="Unable to store validation. Apply the requirement validations migration and check DATABASE_URL.",
         ) from error
     except Exception as error:
-        trace = WorkflowTrace(state["run_id"])
         trace.record(
                                 step_order=-5,
                                 step_id="requirement_validation",
