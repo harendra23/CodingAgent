@@ -16,3 +16,6 @@ logs/
 !.env.example
 repos/cloned-projects/*
 !repos/cloned-projects/.gitkeep
+*.patch
+*.diff
+last_generated.patch
