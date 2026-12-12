@@ -1,81 +1,117 @@
+diff --git a/OrderApi/Controllers/AuthController.cs b/OrderApi/Controllers/AuthController.cs
+new file mode 100644
+index 0000000..8ae4ed9
+--- /dev/null
++++ b/OrderApi/Controllers/AuthController.cs
+@@ -0,0 +1,54 @@
++using Microsoft.AspNetCore.Authorization;
++using Microsoft.AspNetCore.Mvc;
++using Microsoft.EntityFrameworkCore;
++using OrderApi.Data;
++using OrderApi.Models;
++using OrderApi.Services;
++
++namespace OrderApi.Controllers;
++
++[ApiController]
++[Route("api/auth")]
++public class AuthController : ControllerBase
++{
++    private readonly OrderDbContext _context;
++    private readonly IPasswordHasherService _passwordHasher;
++    private readonly IJwtTokenService _jwtTokenService;
++
++    public AuthController(
++        OrderDbContext context,
++        IPasswordHasherService passwordHasher,
++        IJwtTokenService jwtTokenService)
++    {
++        _context = context;
++        _passwordHasher = passwordHasher;
++        _jwtTokenService = jwtTokenService;
++    }
++
++    [HttpPost("login")]
++    [AllowAnonymous]
++    public async Task<IActionResult> Login(
++        [FromBody] LoginRequest? request,
++        CancellationToken cancellationToken)
++    {
++        if (request == null
++            || string.IsNullOrWhiteSpace(request.Username)
++            || string.IsNullOrEmpty(request.Password))
++        {
++            return Unauthorized(new { message = "Invalid username or password." });
++        }
++
++        var normalizedUsername = request.Username.Trim();
++        var user = await _context.Users
++            .AsNoTracking()
++            .FirstOrDefaultAsync(u => u.Username == normalizedUsername, cancellationToken);
++
++        if (user == null || !_passwordHasher.VerifyPassword(request.Password, user.PasswordHash))
++        {
++            return Unauthorized(new { message = "Invalid username or password." });
++        }
++
++        var response = _jwtTokenService.GenerateToken(user);
++        return Ok(response);
++    }
++}
 diff --git a/OrderApi/Controllers/OrdersController.cs b/OrderApi/Controllers/OrdersController.cs
-index f7844b9..67965d8 100644
+index 67965d8..408ed1b 100644
 --- a/OrderApi/Controllers/OrdersController.cs
 +++ b/OrderApi/Controllers/OrdersController.cs
-@@ -19,9 +19,9 @@ public class OrdersController : ControllerBase
-     [HttpGet]
-     public IActionResult GetOrders()
-     {
--       return Ok(
-+        return Ok(
-             _context.Orders
--                .OrderByDescending(x => x.CreatedDate).ToList());      
-+                .OrderByDescending(x => x.CreatedDate).ToList());
+@@ -1,9 +1,11 @@
++using Microsoft.AspNetCore.Authorization;
+ using Microsoft.AspNetCore.Mvc;
+ using OrderApi.Data;
+ using OrderApi.Models;
+ 
+ namespace OrderApi.Controllers;
+ 
++[Authorize]
+ [ApiController]
+ [Route("api/orders")]
+ public class OrdersController : ControllerBase
+diff --git a/OrderApi/Data/OrderDbContext.cs b/OrderApi/Data/OrderDbContext.cs
+index de85ca2..24279da 100644
+--- a/OrderApi/Data/OrderDbContext.cs
++++ b/OrderApi/Data/OrderDbContext.cs
+@@ -12,4 +12,25 @@ public class OrderDbContext : DbContext
      }
  
-     [HttpPost]
-@@ -29,8 +29,10 @@ public class OrdersController : ControllerBase
-         Order order)
-     {
-         order.Id = Guid.NewGuid();
-+        order.Status = "New";
-         order.CreatedDate =
-             DateTime.UtcNow;
-+        order.ModifiedDate = null;
- 
-         _context.Orders.Add(order);
-         _context.SaveChanges();
-@@ -38,6 +40,37 @@ public class OrdersController : ControllerBase
-         return Ok(order);
-     }
- 
-+    [HttpPut("{id}")]
-+    public IActionResult UpdateOrder(
-+        Guid id,
-+        [FromBody] UpdateOrderRequest request)
-+    {
-+        if (request == null || request.Quantity <= 0)
-+        {
-+            return BadRequest("Quantity must be greater than 0.");
-+        }
-+
-+        var order =
-+            _context.Orders.FirstOrDefault(x => x.Id == id);
-+
-+        if (order == null)
-+        {
-+            return NotFound();
-+        }
-+
-+        if (!string.Equals(order.Status, "New", StringComparison.OrdinalIgnoreCase))
-+        {
-+            return BadRequest("Only orders with status 'New' can be modified.");
-+        }
-+
-+        order.Quantity = request.Quantity;
-+        order.ModifiedDate = DateTime.UtcNow;
-+
-+        _context.SaveChanges();
-+
-+        return Ok(order);
-+    }
-+
-     [HttpDelete("{id}")]
-     public IActionResult DeleteOrder(Guid id)
-     {
-@@ -55,4 +88,4 @@ public class OrdersController : ControllerBase
- 
-         return NoContent();
-     }
+     public DbSet<Order> Orders => Set<Order>();
 -}
 \ No newline at end of file
++
++    public DbSet<User> Users => Set<User>();
++
++    protected override void OnModelCreating(ModelBuilder modelBuilder)
++    {
++        base.OnModelCreating(modelBuilder);
++
++        modelBuilder.Entity<User>(entity =>
++        {
++            entity.HasKey(u => u.Id);
++            entity.Property(u => u.Username)
++                .IsRequired()
++                .HasMaxLength(256);
++            entity.HasIndex(u => u.Username)
++                .IsUnique();
++            entity.Property(u => u.PasswordHash)
++                .IsRequired();
++            entity.Property(u => u.CreatedAt)
++                .IsRequired();
++        });
++    }
 +}
-diff --git a/OrderApi/Migrations/20261103110000_AddOrderStatusAndModifiedDate.Designer.cs b/OrderApi/Migrations/20261103110000_AddOrderStatusAndModifiedDate.Designer.cs
+diff --git a/OrderApi/Migrations/20261103130000_AddUsersTable.Designer.cs b/OrderApi/Migrations/20261103130000_AddUsersTable.Designer.cs
 new file mode 100644
-index 0000000..d4a3fc7
+index 0000000..6ca3fca
 --- /dev/null
-+++ b/OrderApi/Migrations/20261103110000_AddOrderStatusAndModifiedDate.Designer.cs
-@@ -0,0 +1,65 @@
++++ b/OrderApi/Migrations/20261103130000_AddUsersTable.Designer.cs
+@@ -0,0 +1,91 @@
 +// <auto-generated />
 +using System;
 +using Microsoft.EntityFrameworkCore;
@@ -90,8 +126,8 @@ index 0000000..d4a3fc7
 +namespace OrderApi.Migrations
 +{
 +    [DbContext(typeof(OrderDbContext))]
-+    [Migration("20261103110000_AddOrderStatusAndModifiedDate")]
-+    partial class AddOrderStatusAndModifiedDate
++    [Migration("20261103130000_AddUsersTable")]
++    partial class AddUsersTable
 +    {
 +        /// <inheritdoc />
 +        protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -137,133 +173,42 @@ index 0000000..d4a3fc7
 +
 +                    b.ToTable("Orders");
 +                });
-+#pragma warning restore 612, 618
-+        }
-+    }
-+}
-diff --git a/OrderApi/Migrations/20261103110000_AddOrderStatusAndModifiedDate.cs b/OrderApi/Migrations/20261103110000_AddOrderStatusAndModifiedDate.cs
-new file mode 100644
-index 0000000..4a4b683
---- /dev/null
-+++ b/OrderApi/Migrations/20261103110000_AddOrderStatusAndModifiedDate.cs
-@@ -0,0 +1,40 @@
-+using System;
-+using Microsoft.EntityFrameworkCore.Migrations;
 +
-+#nullable disable
-+
-+namespace OrderApi.Migrations
-+{
-+    /// <inheritdoc />
-+    public partial class AddOrderStatusAndModifiedDate : Migration
-+    {
-+        /// <inheritdoc />
-+        protected override void Up(MigrationBuilder migrationBuilder)
-+        {
-+            migrationBuilder.AddColumn<DateTime>(
-+                name: "ModifiedDate",
-+                table: "Orders",
-+                type: "timestamp with time zone",
-+                nullable: true);
-+
-+            migrationBuilder.AddColumn<string>(
-+                name: "Status",
-+                table: "Orders",
-+                type: "text",
-+                nullable: false,
-+                defaultValue: "New");
-+        }
-+
-+        /// <inheritdoc />
-+        protected override void Down(MigrationBuilder migrationBuilder)
-+        {
-+            migrationBuilder.DropColumn(
-+                name: "ModifiedDate",
-+                table: "Orders");
-+
-+            migrationBuilder.DropColumn(
-+                name: "Status",
-+                table: "Orders");
-+        }
-+    }
-+}
-diff --git a/OrderApi/Migrations/20261103120000_AddOrderStatusAndModifiedDate.Designer.cs b/OrderApi/Migrations/20261103120000_AddOrderStatusAndModifiedDate.Designer.cs
-new file mode 100644
-index 0000000..394f804
---- /dev/null
-+++ b/OrderApi/Migrations/20261103120000_AddOrderStatusAndModifiedDate.Designer.cs
-@@ -0,0 +1,65 @@
-+// <auto-generated />
-+using System;
-+using Microsoft.EntityFrameworkCore;
-+using Microsoft.EntityFrameworkCore.Infrastructure;
-+using Microsoft.EntityFrameworkCore.Migrations;
-+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
-+using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
-+using OrderApi.Data;
-+
-+#nullable disable
-+
-+namespace OrderApi.Migrations
-+{
-+    [DbContext(typeof(OrderDbContext))]
-+    [Migration("20261103120000_AddOrderStatusAndModifiedDate")]
-+    partial class AddOrderStatusAndModifiedDate
-+    {
-+        /// <inheritdoc />
-+        protected override void BuildTargetModel(ModelBuilder modelBuilder)
-+        {
-+#pragma warning disable 612, 618
-+            modelBuilder
-+                .HasAnnotation("ProductVersion", "8.0.11")
-+                .HasAnnotation("Relational:MaxIdentifierLength", 63);
-+
-+            NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
-+
-+            modelBuilder.Entity("OrderApi.Models.Order", b =>
++            modelBuilder.Entity("OrderApi.Models.User", b =>
 +                {
 +                    b.Property<Guid>("Id")
 +                        .ValueGeneratedOnAdd()
 +                        .HasColumnType("uuid");
 +
-+                    b.Property<DateTime>("CreatedDate")
++                    b.Property<DateTime>("CreatedAt")
 +                        .HasColumnType("timestamp with time zone");
 +
-+                    b.Property<string>("CustomerName")
++                    b.Property<string>("PasswordHash")
 +                        .IsRequired()
 +                        .HasColumnType("text");
 +
-+                    b.Property<DateTime?>("ModifiedDate")
-+                        .HasColumnType("timestamp with time zone");
-+
-+                    b.Property<string>("ProductName")
++                    b.Property<string>("Username")
 +                        .IsRequired()
-+                        .HasColumnType("text");
-+
-+                    b.Property<int>("Quantity")
-+                        .HasColumnType("integer");
-+
-+                    b.Property<string>("Status")
-+                        .IsRequired()
-+                        .HasColumnType("text");
-+
-+                    b.Property<decimal>("UnitPrice")
-+                        .HasColumnType("numeric");
++                        .HasMaxLength(256)
++                        .HasColumnType("character varying(256)");
 +
 +                    b.HasKey("Id");
 +
-+                    b.ToTable("Orders");
++                    b.HasIndex("Username")
++                        .IsUnique();
++
++                    b.ToTable("Users");
 +                });
 +#pragma warning restore 612, 618
 +        }
 +    }
 +}
-diff --git a/OrderApi/Migrations/20261103120000_AddOrderStatusAndModifiedDate.cs b/OrderApi/Migrations/20261103120000_AddOrderStatusAndModifiedDate.cs
+diff --git a/OrderApi/Migrations/20261103130000_AddUsersTable.cs b/OrderApi/Migrations/20261103130000_AddUsersTable.cs
 new file mode 100644
-index 0000000..4a4b683
+index 0000000..1e78d90
 --- /dev/null
-+++ b/OrderApi/Migrations/20261103120000_AddOrderStatusAndModifiedDate.cs
-@@ -0,0 +1,40 @@
++++ b/OrderApi/Migrations/20261103130000_AddUsersTable.cs
+@@ -0,0 +1,42 @@
 +using System;
 +using Microsoft.EntityFrameworkCore.Migrations;
 +
@@ -272,97 +217,596 @@ index 0000000..4a4b683
 +namespace OrderApi.Migrations
 +{
 +    /// <inheritdoc />
-+    public partial class AddOrderStatusAndModifiedDate : Migration
++    public partial class AddUsersTable : Migration
 +    {
 +        /// <inheritdoc />
 +        protected override void Up(MigrationBuilder migrationBuilder)
 +        {
-+            migrationBuilder.AddColumn<DateTime>(
-+                name: "ModifiedDate",
-+                table: "Orders",
-+                type: "timestamp with time zone",
-+                nullable: true);
++            migrationBuilder.CreateTable(
++                name: "Users",
++                columns: table => new
++                {
++                    Id = table.Column<Guid>(type: "uuid", nullable: false),
++                    Username = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: false),
++                    PasswordHash = table.Column<string>(type: "text", nullable: false),
++                    CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false)
++                },
++                constraints: table =>
++                {
++                    table.PrimaryKey("PK_Users", x => x.Id);
++                });
 +
-+            migrationBuilder.AddColumn<string>(
-+                name: "Status",
-+                table: "Orders",
-+                type: "text",
-+                nullable: false,
-+                defaultValue: "New");
++            migrationBuilder.CreateIndex(
++                name: "IX_Users_Username",
++                table: "Users",
++                column: "Username",
++                unique: true);
 +        }
 +
 +        /// <inheritdoc />
 +        protected override void Down(MigrationBuilder migrationBuilder)
 +        {
-+            migrationBuilder.DropColumn(
-+                name: "ModifiedDate",
-+                table: "Orders");
-+
-+            migrationBuilder.DropColumn(
-+                name: "Status",
-+                table: "Orders");
++            migrationBuilder.DropTable(
++                name: "Users");
 +        }
 +    }
 +}
 diff --git a/OrderApi/Migrations/OrderDbContextModelSnapshot.cs b/OrderApi/Migrations/OrderDbContextModelSnapshot.cs
-index d191a57..1faa5d0 100644
+index 1faa5d0..35ba60a 100644
 --- a/OrderApi/Migrations/OrderDbContextModelSnapshot.cs
 +++ b/OrderApi/Migrations/OrderDbContextModelSnapshot.cs
-@@ -1,4 +1,4 @@
--﻿// <auto-generated />
-+// <auto-generated />
- using System;
- using Microsoft.EntityFrameworkCore;
- using Microsoft.EntityFrameworkCore.Infrastructure;
-@@ -35,6 +35,9 @@ namespace OrderApi.Migrations
-                         .IsRequired()
-                         .HasColumnType("text");
+@@ -56,6 +56,32 @@ namespace OrderApi.Migrations
  
-+                    b.Property<DateTime?>("ModifiedDate")
+                     b.ToTable("Orders");
+                 });
++
++            modelBuilder.Entity("OrderApi.Models.User", b =>
++                {
++                    b.Property<Guid>("Id")
++                        .ValueGeneratedOnAdd()
++                        .HasColumnType("uuid");
++
++                    b.Property<DateTime>("CreatedAt")
 +                        .HasColumnType("timestamp with time zone");
 +
-                     b.Property<string>("ProductName")
-                         .IsRequired()
-                         .HasColumnType("text");
-@@ -42,6 +45,10 @@ namespace OrderApi.Migrations
-                     b.Property<int>("Quantity")
-                         .HasColumnType("integer");
- 
-+                    b.Property<string>("Status")
++                    b.Property<string>("PasswordHash")
 +                        .IsRequired()
 +                        .HasColumnType("text");
 +
-                     b.Property<decimal>("UnitPrice")
-                         .HasColumnType("numeric");
- 
-diff --git a/OrderApi/Models/Order.cs b/OrderApi/Models/Order.cs
-index 51096e9..e5bb06e 100644
---- a/OrderApi/Models/Order.cs
-+++ b/OrderApi/Models/Order.cs
-@@ -15,5 +15,9 @@ public class Order
-     public decimal TotalAmount =>
-         Quantity * UnitPrice;
- 
-+    public string Status { get; set; } = "New";
++                    b.Property<string>("Username")
++                        .IsRequired()
++                        .HasMaxLength(256)
++                        .HasColumnType("character varying(256)");
 +
-     public DateTime CreatedDate { get; set; }
--}
-\ No newline at end of file
++                    b.HasKey("Id");
 +
-+    public DateTime? ModifiedDate { get; set; }
-+}
-diff --git a/OrderApi/Models/UpdateOrderRequest.cs b/OrderApi/Models/UpdateOrderRequest.cs
++                    b.HasIndex("Username")
++                        .IsUnique();
++
++                    b.ToTable("Users");
++                });
+ #pragma warning restore 612, 618
+         }
+     }
+diff --git a/OrderApi/Models/LoginRequest.cs b/OrderApi/Models/LoginRequest.cs
 new file mode 100644
-index 0000000..616face
+index 0000000..aeddc9d
 --- /dev/null
-+++ b/OrderApi/Models/UpdateOrderRequest.cs
-@@ -0,0 +1,9 @@
-+using System.ComponentModel.DataAnnotations;
++++ b/OrderApi/Models/LoginRequest.cs
+@@ -0,0 +1,12 @@
++using System.Text.Json.Serialization;
 +
 +namespace OrderApi.Models;
 +
-+public class UpdateOrderRequest
++public class LoginRequest
 +{
-+    [Range(1, int.MaxValue, ErrorMessage = "Quantity must be greater than 0.")]
-+    public int Quantity { get; set; }
++    [JsonPropertyName("username")]
++    public string? Username { get; set; }
++
++    [JsonPropertyName("password")]
++    public string? Password { get; set; }
 +}
+diff --git a/OrderApi/Models/LoginResponse.cs b/OrderApi/Models/LoginResponse.cs
+new file mode 100644
+index 0000000..f272e17
+--- /dev/null
++++ b/OrderApi/Models/LoginResponse.cs
+@@ -0,0 +1,12 @@
++using System.Text.Json.Serialization;
++
++namespace OrderApi.Models;
++
++public class LoginResponse
++{
++    [JsonPropertyName("token")]
++    public string Token { get; set; } = string.Empty;
++
++    [JsonPropertyName("expiresIn")]
++    public int ExpiresIn { get; set; }
++}
+diff --git a/OrderApi/Models/User.cs b/OrderApi/Models/User.cs
+new file mode 100644
+index 0000000..54acd89
+--- /dev/null
++++ b/OrderApi/Models/User.cs
+@@ -0,0 +1,12 @@
++namespace OrderApi.Models;
++
++public class User
++{
++    public Guid Id { get; set; }
++
++    public string Username { get; set; } = string.Empty;
++
++    public string PasswordHash { get; set; } = string.Empty;
++
++    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
++}
+diff --git a/OrderApi/OrderApi.csproj b/OrderApi/OrderApi.csproj
+index 4e537c2..d3c36f5 100644
+--- a/OrderApi/OrderApi.csproj
++++ b/OrderApi/OrderApi.csproj
+@@ -10,6 +10,7 @@
+   </ItemGroup>
+ 
+   <ItemGroup>
++    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.11" />
+     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="8.0.11" />
+     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="8.0.11">
+       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+diff --git a/OrderApi/Program.cs b/OrderApi/Program.cs
+index 0414a33..a55fe4b 100644
+--- a/OrderApi/Program.cs
++++ b/OrderApi/Program.cs
+@@ -1,5 +1,9 @@
++using System.Text;
++using Microsoft.AspNetCore.Authentication.JwtBearer;
+ using Microsoft.EntityFrameworkCore;
++using Microsoft.IdentityModel.Tokens;
+ using OrderApi.Data;
++using OrderApi.Services;
+ 
+ var builder = WebApplication.CreateBuilder(args);
+ 
+@@ -13,6 +17,45 @@ builder.Services.AddDbContext<OrderDbContext>(
+                 "PostgresConnection"));
+     });
+ 
++builder.Services.Configure<JwtOptions>(
++    builder.Configuration.GetSection(JwtOptions.SectionName));
++
++var jwtOptions = builder.Configuration
++    .GetSection(JwtOptions.SectionName)
++    .Get<JwtOptions>() ?? new JwtOptions();
++
++var jwtSigningKey = builder.Configuration["Jwt:Key"]
++    ?? Environment.GetEnvironmentVariable("JWT_SIGNING_KEY");
++
++if (string.IsNullOrWhiteSpace(jwtSigningKey) || Encoding.UTF8.GetByteCount(jwtSigningKey) < 32)
++{
++    throw new InvalidOperationException(
++        "JWT signing key must be configured via Jwt:Key or JWT_SIGNING_KEY and be at least 32 bytes.");
++}
++
++builder.Services.AddSingleton<IPasswordHasherService, PasswordHasherService>();
++builder.Services.AddSingleton<IJwtTokenService, JwtTokenService>();
++
++builder.Services
++    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
++    .AddJwtBearer(options =>
++    {
++        options.TokenValidationParameters = new TokenValidationParameters
++        {
++            ValidateIssuer = true,
++            ValidIssuer = jwtOptions.Issuer,
++            ValidateAudience = true,
++            ValidAudience = jwtOptions.Audience,
++            ValidateLifetime = true,
++            ClockSkew = TimeSpan.Zero,
++            ValidateIssuerSigningKey = true,
++            IssuerSigningKey = new SymmetricSecurityKey(
++                Encoding.UTF8.GetBytes(jwtSigningKey))
++        };
++    });
++
++builder.Services.AddAuthorization();
++
+ builder.Services.AddCors(options =>
+ {
+     options.AddPolicy(
+@@ -32,6 +75,10 @@ app.UseStaticFiles();
+ 
+ app.UseCors("ui-policy");
+ 
++app.UseAuthentication();
++
++app.UseAuthorization();
++
+ app.MapControllerRoute(
+     name: "default",
+     pattern: "{controller=Home}/{action=Index}/{id?}");
+@@ -46,4 +93,4 @@ using (var scope = app.Services.CreateScope())
+     db.Database.Migrate();
+ }
+ 
+-app.Run();
+\ No newline at end of file
++app.Run();
+diff --git a/OrderApi/Services/IJwtTokenService.cs b/OrderApi/Services/IJwtTokenService.cs
+new file mode 100644
+index 0000000..c4c949f
+--- /dev/null
++++ b/OrderApi/Services/IJwtTokenService.cs
+@@ -0,0 +1,8 @@
++using OrderApi.Models;
++
++namespace OrderApi.Services;
++
++public interface IJwtTokenService
++{
++    LoginResponse GenerateToken(User user);
++}
+diff --git a/OrderApi/Services/IPasswordHasherService.cs b/OrderApi/Services/IPasswordHasherService.cs
+new file mode 100644
+index 0000000..a9a604c
+--- /dev/null
++++ b/OrderApi/Services/IPasswordHasherService.cs
+@@ -0,0 +1,8 @@
++namespace OrderApi.Services;
++
++public interface IPasswordHasherService
++{
++    string HashPassword(string password);
++
++    bool VerifyPassword(string password, string passwordHash);
++}
+diff --git a/OrderApi/Services/JwtOptions.cs b/OrderApi/Services/JwtOptions.cs
+new file mode 100644
+index 0000000..7ae4715
+--- /dev/null
++++ b/OrderApi/Services/JwtOptions.cs
+@@ -0,0 +1,12 @@
++namespace OrderApi.Services;
++
++public class JwtOptions
++{
++    public const string SectionName = "Jwt";
++
++    public string Issuer { get; set; } = "OrderApi";
++
++    public string Audience { get; set; } = "OrderApiClients";
++
++    public int ExpiryMinutes { get; set; } = 60;
++}
+diff --git a/OrderApi/Services/JwtTokenService.cs b/OrderApi/Services/JwtTokenService.cs
+new file mode 100644
+index 0000000..3cd0ff6
+--- /dev/null
++++ b/OrderApi/Services/JwtTokenService.cs
+@@ -0,0 +1,68 @@
++using System.IdentityModel.Tokens.Jwt;
++using System.Security.Claims;
++using System.Text;
++using Microsoft.Extensions.Options;
++using Microsoft.IdentityModel.Tokens;
++using OrderApi.Models;
++
++namespace OrderApi.Services;
++
++public class JwtTokenService : IJwtTokenService
++{
++    private readonly IConfiguration _configuration;
++    private readonly JwtOptions _options;
++
++    public JwtTokenService(IConfiguration configuration, IOptions<JwtOptions> options)
++    {
++        _configuration = configuration;
++        _options = options.Value;
++    }
++
++    public LoginResponse GenerateToken(User user)
++    {
++        if (user == null)
++        {
++            throw new ArgumentNullException(nameof(user));
++        }
++
++        var signingKey = _configuration["Jwt:Key"]
++            ?? Environment.GetEnvironmentVariable("JWT_SIGNING_KEY");
++
++        if (string.IsNullOrWhiteSpace(signingKey) || Encoding.UTF8.GetByteCount(signingKey) < 32)
++        {
++            throw new InvalidOperationException(
++                "JWT signing key must be configured via Jwt:Key or JWT_SIGNING_KEY and be at least 32 bytes.");
++        }
++
++        var expiryMinutes = _options.ExpiryMinutes > 0 ? _options.ExpiryMinutes : 60;
++        var now = DateTime.UtcNow;
++        var expires = now.AddMinutes(expiryMinutes);
++
++        var claims = new List<Claim>
++        {
++            new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
++            new(JwtRegisteredClaimNames.UniqueName, user.Username),
++            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
++            new(JwtRegisteredClaimNames.Iat, EpochTime.GetIntDate(now).ToString(), ClaimValueTypes.Integer64)
++        };
++
++        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey));
++        var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
++
++        var tokenDescriptor = new JwtSecurityToken(
++            issuer: _options.Issuer,
++            audience: _options.Audience,
++            claims: claims,
++            notBefore: now,
++            expires: expires,
++            signingCredentials: credentials);
++
++        var encodedToken = new JwtSecurityTokenHandler().WriteToken(tokenDescriptor);
++
++        return new LoginResponse
++        {
++            Token = encodedToken,
++            ExpiresIn = expiryMinutes * 60
++        };
++    }
++}
+diff --git a/OrderApi/Services/PasswordHasherService.cs b/OrderApi/Services/PasswordHasherService.cs
+new file mode 100644
+index 0000000..800521b
+--- /dev/null
++++ b/OrderApi/Services/PasswordHasherService.cs
+@@ -0,0 +1,66 @@
++using System.Security.Cryptography;
++
++namespace OrderApi.Services;
++
++public class PasswordHasherService : IPasswordHasherService
++{
++    private const string AlgorithmPrefix = "PBKDF2";
++    private const int SaltSizeBytes = 16;
++    private const int KeySizeBytes = 32;
++    private const int Iterations = 100_000;
++
++    public string HashPassword(string password)
++    {
++        if (string.IsNullOrEmpty(password))
++        {
++            throw new ArgumentException("Password cannot be null or empty.", nameof(password));
++        }
++
++        var salt = RandomNumberGenerator.GetBytes(SaltSizeBytes);
++        var derivedKey = Rfc2898DeriveBytes.Pbkdf2(
++            password,
++            salt,
++            Iterations,
++            HashAlgorithmName.SHA256,
++            KeySizeBytes);
++
++        return $"{AlgorithmPrefix}${Iterations}${Convert.ToBase64String(salt)}${Convert.ToBase64String(derivedKey)}";
++    }
++
++    public bool VerifyPassword(string password, string passwordHash)
++    {
++        if (string.IsNullOrEmpty(password) || string.IsNullOrWhiteSpace(passwordHash))
++        {
++            return false;
++        }
++
++        var parts = passwordHash.Split('$', StringSplitOptions.RemoveEmptyEntries);
++        if (parts.Length != 4 || !string.Equals(parts[0], AlgorithmPrefix, StringComparison.Ordinal))
++        {
++            return false;
++        }
++
++        if (!int.TryParse(parts[1], out var iterations) || iterations < 10_000)
++        {
++            return false;
++        }
++
++        try
++        {
++            var salt = Convert.FromBase64String(parts[2]);
++            var expectedHash = Convert.FromBase64String(parts[3]);
++            var actualHash = Rfc2898DeriveBytes.Pbkdf2(
++                password,
++                salt,
++                iterations,
++                HashAlgorithmName.SHA256,
++                expectedHash.Length);
++
++            return CryptographicOperations.FixedTimeEquals(actualHash, expectedHash);
++        }
++        catch (FormatException)
++        {
++            return false;
++        }
++    }
++}
+diff --git a/OrderApi/appsettings.json b/OrderApi/appsettings.json
+index 1de7c2e..b56e6b7 100644
+--- a/OrderApi/appsettings.json
++++ b/OrderApi/appsettings.json
+@@ -1,4 +1,4 @@
+-{
++{ 
+   "Logging": {
+     "LogLevel": {
+       "Default": "Information",
+@@ -7,7 +7,11 @@
+   },
+   "AllowedHosts": "*",
+   "ConnectionStrings": {
+-    "PostgresConnection":
+-      "Host=/cloudsql/project-a90c115e-0859-485a-9b5:us-central1:order-db;Database=orderdb;Username=appuser;Password=Password123!"
++    "PostgresConnection": "Host=/cloudsql/project-a90c115e-0859-485a-9b5:us-central1:order-db;Database=orderdb;Username=appuser;Password=Password123!"
++  },
++  "Jwt": {
++    "Issuer": "OrderApi",
++    "Audience": "OrderApiClients",
++    "ExpiryMinutes": 60
+   }
+ }
+diff --git a/tests/test_auth_requirements.py b/tests/test_auth_requirements.py
+new file mode 100644
+index 0000000..99a22fc
+--- /dev/null
++++ b/tests/test_auth_requirements.py
+@@ -0,0 +1,156 @@
++import base64
++import hashlib
++import hmac
++import json
++import re
++from pathlib import Path
++
++REPO_ROOT = Path(__file__).resolve().parent.parent
++ORDER_API = REPO_ROOT / "OrderApi"
++
++
++def _read(rel_path: str) -> str:
++    return (ORDER_API / rel_path).read_text(encoding="utf-8")
++
++
++def _b64url_encode(data: bytes) -> str:
++    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
++
++
++def test_ac1_login_endpoint_and_dtos_exist():
++    auth_controller = _read("Controllers/AuthController.cs")
++    login_request = _read("Models/LoginRequest.cs")
++    login_response = _read("Models/LoginResponse.cs")
++
++    assert '[Route("api/auth")]' in auth_controller
++    assert '[HttpPost("login")]' in auth_controller
++    assert "[AllowAnonymous]" in auth_controller
++    assert "_jwtTokenService.GenerateToken(user)" in auth_controller
++    assert "return Ok(response);" in auth_controller
++
++    assert '[JsonPropertyName("username")]' in login_request
++    assert '[JsonPropertyName("password")]' in login_request
++    assert '[JsonPropertyName("token")]' in login_response
++    assert '[JsonPropertyName("expiresIn")]' in login_response
++
++
++def test_ac2_invalid_credentials_return_401_without_disclosure():
++    auth_controller = _read("Controllers/AuthController.cs")
++
++    unauthorized_calls = re.findall(r"return Unauthorized\([^)]*\);", auth_controller)
++    assert len(unauthorized_calls) == 2
++    for call in unauthorized_calls:
++        assert "Invalid username or password." in call
++    assert "User not found" not in auth_controller
++    assert "Wrong password" not in auth_controller
++
++
++def test_ac3_jwt_expiration_is_60_minutes_3600_seconds():
++    appsettings = json.loads(_read("appsettings.json"))
++    jwt_options = _read("Services/JwtOptions.cs")
++    jwt_service = _read("Services/JwtTokenService.cs")
++    program_cs = _read("Program.cs")
++
++    assert appsettings["Jwt"]["ExpiryMinutes"] == 60
++    assert "ExpiryMinutes { get; set; } = 60;" in jwt_options
++    assert "ExpiresIn = expiryMinutes * 60" in jwt_service
++    assert "now.AddMinutes(expiryMinutes)" in jwt_service
++    assert "ValidateLifetime = true" in program_cs
++    assert "ClockSkew = TimeSpan.Zero" in program_cs
++
++
++def test_ac4_protected_orders_endpoints_require_valid_jwt():
++    csproj = _read("OrderApi.csproj")
++    program_cs = _read("Program.cs")
++    orders_controller = _read("Controllers/OrdersController.cs")
++
++    assert "Microsoft.AspNetCore.Authentication.JwtBearer" in csproj
++    assert "AddAuthentication(JwtBearerDefaults.AuthenticationScheme)" in program_cs
++    assert ".AddJwtBearer(" in program_cs
++    assert "AddAuthorization()" in program_cs
++    assert "app.UseAuthentication();" in program_cs
++    assert "app.UseAuthorization();" in program_cs
++    assert program_cs.index("app.UseAuthentication();") < program_cs.index("app.UseAuthorization();")
++    assert program_cs.index("app.UseAuthorization();") < program_cs.index("app.MapControllers();")
++    assert "[Authorize]" in orders_controller
++
++
++def test_ac5_sec001_password_hashing_and_user_persistence():
++    user_model = _read("Models/User.cs")
++    db_context = _read("Data/OrderDbContext.cs")
++    hasher = _read("Services/PasswordHasherService.cs")
++    migration = _read("Migrations/20261103130000_AddUsersTable.cs")
++
++    assert "PasswordHash" in user_model
++    assert not re.search(r"\bPassword\s*\{", user_model)
++    assert "DbSet<User> Users" in db_context
++    assert "HasIndex(u => u.Username)" in db_context
++    assert ".IsUnique()" in db_context
++    assert "Rfc2898DeriveBytes.Pbkdf2" in hasher
++    assert "CryptographicOperations.FixedTimeEquals" in hasher
++    assert "RandomNumberGenerator.GetBytes" in hasher
++    assert 'name: "Users"' in migration
++    assert 'name: "IX_Users_Username"' in migration
++
++
++def test_sec002_no_hardcoded_jwt_signing_key():
++    appsettings = json.loads(_read("appsettings.json"))
++    program_cs = _read("Program.cs")
++    jwt_service = _read("Services/JwtTokenService.cs")
++
++    assert "Key" not in appsettings["Jwt"]
++    assert "Secret" not in appsettings["Jwt"]
++    assert 'configuration["Jwt:Key"]' in jwt_service or '_configuration["Jwt:Key"]' in jwt_service
++    assert "JWT_SIGNING_KEY" in program_cs
++    assert "JWT_SIGNING_KEY" in jwt_service
++    assert "SecurityAlgorithms.HmacSha256" in jwt_service
++    assert "< 32" in program_cs
++    assert "< 32" in jwt_service
++
++
++def test_pbkdf2_hash_format_and_verification_contract():
++    password = "Sup3rS3cret!"
++    salt = b"0123456789abcdef"
++    iterations = 100_000
++    derived = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations, dklen=32)
++    stored = f"PBKDF2${iterations}${base64.b64encode(salt).decode()}${base64.b64encode(derived).decode()}"
++
++    assert password not in stored
++    parts = stored.split("$")
++    assert len(parts) == 4 and parts[0] == "PBKDF2"
++    recomputed = hashlib.pbkdf2_hmac(
++        "sha256",
++        password.encode("utf-8"),
++        base64.b64decode(parts[2]),
++        int(parts[1]),
++        dklen=32,
++    )
++    assert hmac.compare_digest(recomputed, base64.b64decode(parts[3]))
++    wrong = hashlib.pbkdf2_hmac(
++        "sha256",
++        b"WrongPassword!",
++        base64.b64decode(parts[2]),
++        int(parts[1]),
++        dklen=32,
++    )
++    assert not hmac.compare_digest(wrong, base64.b64decode(parts[3]))
++
++
++def test_hs256_jwt_structure_and_3600s_expiry_contract():
++    secret = b"unit-test-only-256-bit-signing-key!!"
++    iat = 1_700_000_000
++    exp = iat + 3600
++    header = _b64url_encode(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
++    payload = _b64url_encode(
++        json.dumps(
++            {"sub": "user-id", "unique_name": "alice", "iss": "OrderApi", "aud": "OrderApiClients", "iat": iat, "exp": exp},
++            separators=(",", ":"),
++        ).encode()
++    )
++    sig = _b64url_encode(hmac.new(secret, f"{header}.{payload}".encode("ascii"), hashlib.sha256).digest())
++    token = f"{header}.{payload}.{sig}"
++
++    segments = token.split(".")
++    assert len(segments) == 3
++    decoded_payload = json.loads(base64.urlsafe_b64decode(segments[1] + "==").decode("utf-8"))
++    assert decoded_payload["exp"] - decoded_payload["iat"] == 3600

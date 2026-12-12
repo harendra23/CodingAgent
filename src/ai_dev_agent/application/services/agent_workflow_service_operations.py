@@ -1,11 +1,13 @@
-import inspect
+import asyncio
 import json
+import os
+import subprocess
+import sys
+import tempfile
 from collections.abc import Mapping
 from importlib.resources import files
 from pathlib import Path
-import subprocess
-import tempfile
-from typing import Any, Literal, TypedDict, cast
+from typing import Any, BinaryIO, Literal, Type, TypedDict, TypeVar, cast
 from uuid import UUID, uuid4
 
 import httpx
@@ -13,7 +15,13 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph import graph
 from langgraph.graph import END, START, StateGraph
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
+from tenacity import (
+    retry,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential,
+)
 
 from ai_dev_agent.application.dtos.agent_workflow import (
     CodeGenerationDraft,
@@ -23,13 +31,13 @@ from ai_dev_agent.application.dtos.agent_workflow import (
     WorkflowStage,
     WorkflowStageType,
 )
+from ai_dev_agent.application.dtos.pull_request_model import PullRequestContent
 from ai_dev_agent.application.dtos.requirements_validation import (
     RequirementsAssessment,
-    StoredRequirementValidation
+    StoredRequirementValidation,
 )
 from ai_dev_agent.application.services.git_service import GitService
 from ai_dev_agent.application.services.github_service import GitHubService
-from ai_dev_agent.config import Settings
 from ai_dev_agent.config import Settings
 from ai_dev_agent.infrastructure.git.workspace import (
     RepositoryPatchError,
@@ -39,19 +47,13 @@ from ai_dev_agent.infrastructure.git.workspace import (
 )
 from ai_dev_agent.infrastructure.llm.provider_factory import create_chat_model
 from ai_dev_agent.infrastructure.logging.workflow_trace import (
-    WorkflowTrace,  )
-
-from ai_dev_agent.infrastructure.persistence.validation_repository import (
-    RequirementValidationRepository, WorkflowRunRepository)
-from tenacity import (
-    retry,
-    retry_if_exception_type,
-    wait_exponential,
-    stop_after_attempt,
+    WorkflowTrace,
+    redact_trace_text,
 )
-from typing import TypeVar, Type
-from pydantic import BaseModel
-from pathlib import Path
+from ai_dev_agent.infrastructure.persistence.validation_repository import (
+    RequirementValidationRepository,
+    WorkflowRunRepository,
+)
 
 _STAGE_GUIDANCE = {
     "technical_specification": (
@@ -69,8 +71,10 @@ _STAGE_GUIDANCE = {
         "and linked requirement identifier where available."
     ),
     "unit_tests": (
-        "Describe proposed test cases with setup, action, and expected result. These are drafts; "
-        "do not run tests or claim they passed."
+        "Review the executable Python unit tests included in code generation against the "
+        "requirements and implementation. Describe the test cases, coverage, and any gaps. "
+        "Do not claim tests passed; the workflow will run generated pytest files and append "
+        "the actual execution report."
     ),
     "traceability_matrix": (
         "Populate `traceability_rows` with requirement identifier, implementation area, "
@@ -81,6 +85,9 @@ _STAGE_GUIDANCE = {
         "This is a draft only; do not publish a PR."
     ),
 }
+
+_UNIT_TEST_TIMEOUT_SECONDS = 120
+_UNIT_TEST_OUTPUT_LIMIT_BYTES = 16_000
 
 class WorkflowExecutionError(Exception):
     def __init__(self, stage_name: str, detail: str) -> None:
@@ -125,7 +132,12 @@ class WorkflowState(TypedDict, total=False):
     checkpoint_stage: str | None
     checkpoint_operation: str | None
     checkpoint_data: dict[str, Any]
-    
+    pending_pr_body: str
+    regeneration_feedback: str
+    test_execution: dict[str, Any]
+    branch_name: str
+    commit_sha: str
+    pr_url: str
 
 class WorkflowRun(TypedDict):
     run_id: str
@@ -196,6 +208,7 @@ class WorkflowOperations:
         draft = CodeGenerationDraft.model_validate(
             checkpoint["draft"]
         )
+        self._validate_generated_unit_tests(draft)
 
         repo_path = Path(state["repository_path"])
 
@@ -340,6 +353,26 @@ class WorkflowOperations:
             print(f"UPDATED FILE: {clean_rel_path}")
 
         return changed_files
+
+    @staticmethod
+    def _validate_generated_unit_tests(
+        draft: CodeGenerationDraft,
+    ) -> None:
+        generated_test_files = [
+            generated_file.path
+            for generated_file in draft.files
+            if Path(generated_file.path).suffix.lower() == ".py"
+            and (
+                Path(generated_file.path).name.startswith("test_")
+                or Path(generated_file.path).name.endswith("_test.py")
+            )
+        ]
+        if not generated_test_files:
+            raise WorkflowExecutionError(
+                "Code Generation",
+                "The generated patch must include at least one Python pytest file "
+                "named test_*.py or *_test.py.",
+            )
     
     def _get_current_stage(
         self,
@@ -371,9 +404,17 @@ class WorkflowOperations:
             "technical_specification": "architecture_design",
             "task_breakdown": "code_generation",
             "code_generation": "unit_tests",
+            "unit_tests": "pull_request",
+            "pull_request": "git_operations",
         }
 
-        return mapping[current_stage]
+        try:
+            return mapping[current_stage]
+        except KeyError as error:
+            raise WorkflowExecutionError(
+                "Workflow approval",
+                f"No next stage is configured after {current_stage}.",
+            ) from error
 
     async def run_design_chunk(
         self,
@@ -437,33 +478,206 @@ class WorkflowOperations:
         self,
         state: WorkflowState,
     ) -> dict[str, Any]:
-        for stage_id, stage_name in  [
+        for stage_id, stage_name in [
             ("unit_tests", "Unit Tests"),
             ("traceability_matrix", "Traceability Matrix"),
         ]:
+            existing_stage = next(
+                (
+                    s
+                    for s in state.get("stages", [])
+                    if s.get("id") == stage_id
+                    and s.get("status") == "completed"
+                ),
+                None,
+            )
+
+            if existing_stage:
+                if stage_id == "unit_tests" and "test_execution" not in state:
+                    await self.run_generated_unit_tests(state)
+                print(f"Skipping completed stage: {stage_id}")
+                continue
 
             result = await self.generate_stage(
                 state,
                 stage_id,
                 stage_name,
             )
-
             state.update(result)
 
-        # Git operations
-        branch_name, commit_sha = (
-            self.git_service.commit_and_push(
-                repo_path=Path(state["repository_path"]),
-                jira_key=state["jira_issue_key"],
-                title=state["jira_issue_key"],
-                files=state["changed_files"],
+            if stage_id == "unit_tests":
+                await self.run_generated_unit_tests(state)
+
+        state["current_stage"] = WorkflowStageType.UNIT_TESTS
+        state["status"] = "awaiting_approval"
+        return state
+
+    @staticmethod
+    def _read_test_output(stream: BinaryIO) -> str:
+        output = stream.read(_UNIT_TEST_OUTPUT_LIMIT_BYTES + 1)
+        truncated = len(output) > _UNIT_TEST_OUTPUT_LIMIT_BYTES
+        output = output[:_UNIT_TEST_OUTPUT_LIMIT_BYTES]
+        text = redact_trace_text(output.decode("utf-8", errors="replace"))
+        if truncated:
+            text += "\n[Output truncated]"
+        return text
+
+    async def run_generated_unit_tests(
+        self,
+        state: WorkflowState,
+    ) -> dict[str, Any]:
+        repository_root = Path(state["repository_path"]).resolve()
+        test_files: list[str] = []
+        for changed_file in state.get("changed_files", []):
+            relative_path = Path(changed_file)
+            if (
+                relative_path.is_absolute()
+                or ".." in relative_path.parts
+                or relative_path.suffix.lower() != ".py"
+                or not (
+                    relative_path.name.startswith("test_")
+                    or relative_path.name.endswith("_test.py")
+                )
+            ):
+                continue
+
+            test_path = (repository_root / relative_path).resolve()
+            if (
+                test_path.is_relative_to(repository_root)
+                and test_path.is_file()
+            ):
+                test_files.append(relative_path.as_posix())
+
+        if not test_files:
+            execution = {
+                "status": "not_run",
+                "command": "python -m pytest",
+                "return_code": None,
+                "stdout": "",
+                "stderr": (
+                    "No generated Python test files matching pytest naming "
+                    "conventions were found in the changed files."
+                ),
+            }
+        else:
+            command = [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                "--disable-warnings",
+                "-p",
+                "no:cacheprovider",
+                *test_files,
+            ]
+            environment = {
+                key: value
+                for key in ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP")
+                if (value := os.environ.get(key)) is not None
+            }
+            environment.update(
+                {
+                    "CI": "true",
+                    "PYTHONDONTWRITEBYTECODE": "1",
+                    "PYTHONNOUSERSITE": "1",
+                }
             )
+            try:
+                with (
+                    tempfile.TemporaryFile() as stdout_file,
+                    tempfile.TemporaryFile() as stderr_file,
+                ):
+                    try:
+                        result = await asyncio.to_thread(
+                            subprocess.run,
+                            command,
+                            cwd=repository_root,
+                            env=environment,
+                            stdout=stdout_file,
+                            stderr=stderr_file,
+                            timeout=_UNIT_TEST_TIMEOUT_SECONDS,
+                        )
+                        return_code = result.returncode
+                        status = "passed" if return_code == 0 else "failed"
+                    except subprocess.TimeoutExpired:
+                        return_code = None
+                        status = "timed_out"
+                    stdout_file.seek(0)
+                    stderr_file.seek(0)
+                    stdout = self._read_test_output(stdout_file)
+                    stderr = self._read_test_output(stderr_file)
+                    if status == "timed_out":
+                        stderr = (
+                            f"Test run exceeded {_UNIT_TEST_TIMEOUT_SECONDS} seconds.\n"
+                            f"{stderr}"
+                        )
+                    execution = {
+                        "status": status,
+                        "command": "python -m pytest -q --disable-warnings "
+                        + "-p no:cacheprovider "
+                        + " ".join(test_files),
+                        "return_code": return_code,
+                        "stdout": stdout,
+                        "stderr": stderr,
+                    }
+            except (OSError, NotImplementedError) as error:
+                execution = {
+                    "status": "unavailable",
+                    "command": "python -m pytest",
+                    "return_code": None,
+                    "stdout": "",
+                    "stderr": redact_trace_text(str(error)),
+                }
+
+        state["test_execution"] = execution
+        details = [
+            f"Status: {execution['status']}",
+            f"Command: {execution['command']}",
+        ]
+        if execution["return_code"] is not None:
+            details.append(f"Exit code: {execution['return_code']}")
+        if execution["stdout"]:
+            details.append(f"Standard output:\n{execution['stdout']}")
+        if execution["stderr"]:
+            details.append(f"Standard error:\n{execution['stderr']}")
+
+        test_stage = next(
+            (stage for stage in state["stages"] if stage.get("id") == "unit_tests"),
+            None,
         )
+        if test_stage is None:
+            raise WorkflowExecutionError(
+                "Unit Tests",
+                "The generated unit-test review stage is missing.",
+            )
+        artifact = test_stage.get("artifact")
+        if not isinstance(artifact, dict):
+            raise WorkflowExecutionError(
+                "Unit Tests",
+                "The generated unit-test review artifact is invalid.",
+            )
+        artifact.setdefault("sections", []).append(
+            WorkflowArtifactSection(
+                heading="Test execution",
+                summary=f"Generated Python tests {execution['status']}.",
+                items=details,
+            ).model_dump()
+        )
+        artifact["summary"] = (
+            f"{artifact.get('summary', '')}\n\n"
+            f"Generated Python tests {execution['status']}."
+        ).strip()
+        test_stage["output"] = artifact["summary"]
+        state["artifacts"]["unit_tests"] = json.dumps(
+            {"artifact": artifact, "test_execution": execution},
+            ensure_ascii=False,
+        )
+        return execution
 
-        state["branch_name"] = branch_name
-        state["commit_sha"] = commit_sha
-
-        # Generate/create PR
+    async def run_pull_request_chunk(
+        self,
+        state: WorkflowState,
+    ) -> WorkflowState:
         result = await self.generate_stage(
             state,
             "pull_request",
@@ -472,20 +686,137 @@ class WorkflowOperations:
 
         state.update(result)
 
-        # create actual GitHub draft PR
-        pr_url = (
-            self.github_service.create_draft_pr(
-                repository= "harendra23/ordersolution", #state["repository_url"],
-                title=state["jira_issue_key"],
-                body=state["jira_issue_key"],
-                head_branch=branch_name,
-            )
+        unit_test_stage = next(
+            (
+                stage
+                for stage in state.get("stages", [])
+                if stage.get("id") == "unit_tests"
+            ),
+            None,
         )
 
+        unit_test_artifact = (
+            unit_test_stage.get("artifact")
+            if unit_test_stage
+            else None
+        )
+
+        unit_test_summary = (
+            unit_test_artifact.get("summary")
+            if unit_test_artifact
+            else None
+        )
+
+        test_cases = next(
+            (
+                len(section.get("items", []))
+                for section in (unit_test_artifact or {}).get("sections", [])
+                if section.get("heading") == "Proposed Unit Test Cases"
+            ),
+            0,
+        )
+        test_evidence = (
+            f"{test_cases} proposed test cases. "
+            f"Execution status: {state.get('test_execution', {}).get('status', 'unknown')}."
+        )
+        pr_stage = next(
+            stage
+            for stage in state["stages"]
+            if stage.get("id") == "pull_request"
+        )
+        pr_artifact = pr_stage.get("artifact") or {}
+        pr_content = PullRequestContent(
+            title=state["jira_issue_key"],
+            summary=pr_artifact.get("summary") or state["jira_issue_key"],
+            changed_files=state.get("changed_files", []),
+            test_summary=unit_test_summary,
+            test_evidence=test_evidence,
+        )
+        state["pending_pr_body"] = self.github_service.build_pr_body(pr_content)
+        state["current_stage"] = WorkflowStageType.PULL_REQUEST
+        state["status"] = "awaiting_approval"
+        return state
+
+    async def run_git_operations(
+        self,
+        state: WorkflowState,
+    ) -> WorkflowState:
+        pr_body = state.get("pending_pr_body")
+        if not pr_body:
+            raise WorkflowExecutionError(
+                "Git operations",
+                "The approved pull request draft is missing.",
+            )
+
+        try:
+            branch_name, commit_sha = self.git_service.commit_and_push(
+                repo_path=Path(state["repository_path"]),
+                jira_key=state["jira_issue_key"],
+                title=state["jira_issue_key"],
+                files=state.get("changed_files", []),
+            )
+        except subprocess.CalledProcessError as error:
+            output = (error.stderr or error.stdout or "").strip()
+            diagnostic = redact_trace_text(output) or "Git returned no diagnostic output."
+            command = error.cmd
+            operation = (
+                command[1]
+                if isinstance(command, (list, tuple)) and len(command) > 1
+                else "command"
+            )
+            raise WorkflowExecutionError(
+                "Git operations",
+                f"Git {operation} failed with exit code {error.returncode}: {diagnostic}",
+            ) from error
+
+        pr_url = self.github_service.create_draft_pr(
+            repository=state["repository_url"],
+            title=state["jira_issue_key"],
+            body=pr_body,
+            head_branch=branch_name,
+        )
+
+        state["branch_name"] = branch_name
+        state["commit_sha"] = commit_sha
         state["pr_url"] = pr_url
+        delivery_artifact = WorkflowArtifact(
+            summary="Changes committed, pushed, and published as a draft pull request.",
+            sections=[
+                WorkflowArtifactSection(
+                    heading="Git delivery",
+                    items=[
+                        f"Branch: {branch_name}",
+                        f"Commit: {commit_sha}",
+                        f"Pull request: {pr_url}",
+                    ],
+                )
+            ],
+        )
+        state["artifacts"] = {
+            **state.get("artifacts", {}),
+            "git_operations": json.dumps(
+                {
+                    "branch_name": branch_name,
+                    "commit_sha": commit_sha,
+                    "pr_url": pr_url,
+                    "artifact": delivery_artifact.model_dump(),
+                },
+                ensure_ascii=False,
+            ),
+        }
+        state["stages"] = [
+            *state["stages"],
+            WorkflowStage(
+                id="git_operations",
+                name="Git Operations",
+                status="completed",
+                approval_status="approved",
+                output=delivery_artifact.summary,
+                artifact=delivery_artifact,
+            ).model_dump(),
+        ]
         state["status"] = "completed"
         state["current_stage"] = WorkflowStageType.COMPLETED
-
         return state
 
     async def _execute_from_stage(
@@ -511,11 +842,13 @@ class WorkflowOperations:
             )
 
         if start_stage == "unit_tests":
-            print("Running finalize chunk")
-            # unit tests, traceability matrix, pull request
-            return await self.run_finalize_chunk(
-                state,
-            )
+            return await self.run_finalize_chunk(state)
+
+        if start_stage == "pull_request":
+            return await self.run_pull_request_chunk(state)
+
+        if start_stage == "git_operations":
+            return await self.run_git_operations(state)
 
         raise WorkflowExecutionError(
             start_stage,
@@ -636,12 +969,28 @@ class WorkflowOperations:
             "prior_artifacts": recent_artifacts,
             "repository_url": state["repository_url"],
         }
+        if state.get("regeneration_feedback"):
+            source_context["regeneration_feedback"] = state["regeneration_feedback"]
 
         if stage_id == "code_generation":
             source_context["repository_files"] = state["repository_context"]
             source_context["repository_impact_analysis"] = artifacts.get(
                 "repository_impact_analysis", ""
             )
+        elif stage_id == "unit_tests":
+            source_context["changed_files"] = state.get("changed_files", [])
+            source_context["test_execution"] = state.get("test_execution")
+            source_context["generated_test_files"] = [
+                path
+                for path in state.get("changed_files", [])
+                if Path(path).suffix.lower() == ".py"
+                and (
+                    Path(path).name.startswith("test_")
+                    or Path(path).name.endswith("_test.py")
+                )
+            ]
+        elif stage_id == "traceability_matrix":
+            source_context["test_execution"] = state.get("test_execution")
         messages = [
             SystemMessage(
                 content=(
@@ -659,6 +1008,10 @@ class WorkflowOperations:
                         "Return complete file contents for all modified or new files. "
                         "Use repository-relative paths. "
                         "Each file must contain its full final contents, not a patch or diff. "
+                        "Include complete executable Python pytest files for the unit tests you "
+                        "create, using the target repository's test conventions. Place them in "
+                        "its tests directory and include them in the returned files list. "
+                        "Tests must not make network requests or depend on external services. "
                         "Do not return git diff syntax, @@ hunk headers, + or - prefixes, "
                         "markdown fences, explanations, or commentary."
                         # "Inspect the current repository snapshot and impact analysis first. "
@@ -690,18 +1043,19 @@ class WorkflowOperations:
                 )
                 print("DRAFT TYPE:", type(draft))
                 print("DRAFT:", draft)
-                
-                #draft = CodeGenerationDraft.model_validate(draft)
-                state["checkpoint_stage"] = "code_generation"
-                state["checkpoint_operation"] = "write_files"
-                state["checkpoint_data"] = {
-                    "draft": draft.model_dump(),
-                }
             except Exception as error:
                 raise WorkflowExecutionError(
                     stage_name,
                     "The model did not return a valid code-generation diff.",
                 ) from error
+
+            self._validate_generated_unit_tests(draft)
+
+            state["checkpoint_stage"] = "code_generation"
+            state["checkpoint_operation"] = "write_files"
+            state["checkpoint_data"] = {
+                "draft": draft.model_dump(),
+            }
 
             changed_files: list[str] = []
             try:
@@ -926,17 +1280,20 @@ class WorkflowOperations:
                 ensure_ascii=False,
             ),
         }
-        stages = [
-            *state["stages"],
-            WorkflowStage(
+        generated_stage = WorkflowStage(
                 id=stage_id,
                 name=stage_name,
                 status="completed",
                 output=output,
                 artifact=artifact,
                 code_diff=code_diff,
-            ).model_dump(),
+            ).model_dump()
+        stages = [
+            stage
+            for stage in state["stages"]
+            if stage.get("id") != stage_id
         ]
+        stages.append(generated_stage)
         return {"artifacts": updated_artifacts, "stages": stages}
 
     async def _run_specification_chunk(

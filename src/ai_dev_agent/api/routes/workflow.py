@@ -108,7 +108,13 @@ async def approve_workflow(
     ],
 ) -> WorkflowActionResponse:
 
-    state = await service.approve(run_id)
+    try:
+        state = await service.approve(run_id)
+    except WorkflowExecutionError as error:
+        raise HTTPException(
+            status_code=502,
+            detail=f"{type(error).__name__}: {error}",
+        ) from error
 
     response = WorkflowActionResponse(
         run_id=UUID(state["run_id"]),
@@ -131,7 +137,7 @@ async def approve_workflow(
         
     return response
 
-@router.post("/{run_id}/regenerate", response_model=AgentWorkflowResponse,)
+@router.post("/{run_id}/regenerate", response_model=WorkflowActionResponse)
 async def regenerate_workflow(
     run_id: UUID,
     service: Annotated[
@@ -142,15 +148,18 @@ async def regenerate_workflow(
 
     state = await service.regenerate(run_id)
 
-    return AgentWorkflowResponse(
+    return WorkflowActionResponse(
         run_id=UUID(state["run_id"]),
-        status=state["status"],
         current_stage=state["current_stage"],
+        status=state["status"],
         approval_required=(
             state["status"] == "awaiting_approval"
         ),
         stages=state["stages"],
-    ) 
+        branch_name=state.get("branch_name"),
+        commit_sha=state.get("commit_sha"),
+        pr_url=state.get("pr_url"),
+    )
 
 @router.post("/{run_id}/reject",response_model=WorkflowActionResponse,)
 async def reject_workflow(

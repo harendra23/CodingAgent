@@ -96,6 +96,7 @@ class WorkflowStageType(StrEnum):
     GIT_BRANCH = "git_branch"
     GIT_COMMIT = "git_commit"
     GIT_PUSH = "git_push"
+    GIT_OPERATIONS = "git_operations"
 
     PULL_REQUEST = "pull_request"
 

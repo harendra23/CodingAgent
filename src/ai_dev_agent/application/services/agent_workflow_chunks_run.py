@@ -121,38 +121,41 @@ class AgentWorkflowService:
             workflow.workflow_state,
         )
         current_stage = state["current_stage"]
-        
-        self.ops._set_stage_status(
-            state,
-            current_stage,
-            "completed",
-            "approved"
-        )
 
-        state["awaiting_approval"] = False
-        
-        # persist approved state
-        await self._workflow_run_repository.update(
-            run_id,
-            current_stage=current_stage,
-            status=state["status"],
-            workflow_state=state,
-        )
+        if state["status"] not in {"awaiting_approval", "running"}:
+            raise WorkflowExecutionError(
+                "Workflow approval",
+                f"Cannot approve a workflow with status {state['status']}.",
+            )
 
-        print("CURRENT STAGE:", current_stage)
+        if state["status"] == "running":
+            # Resume the stage recorded before its execution began.
+            next_stage = current_stage
+        else:
+            self.ops._set_stage_status(
+                state,
+                current_stage,
+                "completed",
+                "approved"
+            )
+            state["awaiting_approval"] = False
 
-        next_stage = self.ops._next_chunk_start(
-            current_stage,
-        )
-        print("NEXT STAGE:", next_stage)
+            await self._workflow_run_repository.update(
+                run_id,
+                current_stage=current_stage,
+                status=state["status"],
+                workflow_state=state,
+            )
 
-        # move workflow forward
-        await self._workflow_run_repository.update(
-                            run_id,
-                            current_stage= next_stage,
-                            status= "running",
-                            workflow_state= state,
-                        )
+            next_stage = self.ops._next_chunk_start(current_stage)
+            state["current_stage"] = next_stage
+            state["status"] = "running"
+            await self._workflow_run_repository.update(
+                run_id,
+                current_stage=next_stage,
+                status="running",
+                workflow_state=state,
+            )
 
         try:
             state = await self.ops._execute_from_stage(
@@ -189,6 +192,7 @@ class AgentWorkflowService:
     async def reject(
         self,
         run_id: UUID,
+        feedback: str,
     ) -> WorkflowState:
 
         workflow = await self._workflow_run_repository.get(
@@ -204,6 +208,13 @@ class AgentWorkflowService:
             workflow.workflow_state,
         )   
         state["status"] = "rejected"
+        state["regeneration_feedback"] = feedback
+        self.ops._set_stage_status(
+            state,
+            state["current_stage"],
+            "completed",
+            "rejected",
+        )
 
         await self._workflow_run_repository.update(
             run_id,
@@ -237,11 +248,41 @@ class AgentWorkflowService:
             state["current_stage"]
         )
 
-        if (
+        if current_stage == WorkflowStageType.UNIT_TESTS:
+            self._clear_regenerated_stages(
+                state,
+                ("unit_tests", "traceability_matrix", "pull_request", "git_operations"),
+            )
+            self._clear_delivery_state(state)
+            state = await self.ops.run_finalize_chunk(state)
+
+        elif current_stage == WorkflowStageType.PULL_REQUEST:
+            self._clear_regenerated_stages(
+                state,
+                ("pull_request", "git_operations"),
+            )
+            self._clear_delivery_state(state)
+            state = await self.ops.run_pull_request_chunk(state)
+
+        elif (
             current_stage
             == WorkflowStageType.TECHNICAL_SPECIFICATION
         ):
-            state = await self.ops._rerun_technical_specification(
+            self._clear_regenerated_stages(
+                state,
+                (
+                    "technical_specification",
+                    "architecture_design",
+                    "task_breakdown",
+                    "code_generation",
+                    "unit_tests",
+                    "traceability_matrix",
+                    "pull_request",
+                    "git_operations",
+                ),
+            )
+            self._clear_delivery_state(state)
+            state = await self.ops._run_specification_chunk(
                 state
             )
 
@@ -249,7 +290,20 @@ class AgentWorkflowService:
             current_stage
             == WorkflowStageType.TASK_BREAKDOWN
         ):
-            state = await self.ops._rerun_design_chunk(
+            self._clear_regenerated_stages(
+                state,
+                (
+                    "architecture_design",
+                    "task_breakdown",
+                    "code_generation",
+                    "unit_tests",
+                    "traceability_matrix",
+                    "pull_request",
+                    "git_operations",
+                ),
+            )
+            self._clear_delivery_state(state)
+            state = await self.ops.run_design_chunk(
                 state
             )
 
@@ -257,7 +311,18 @@ class AgentWorkflowService:
             current_stage
             == WorkflowStageType.CODE_GENERATION
         ):
-            state = await self.ops._rerun_code_generation(
+            self._clear_regenerated_stages(
+                state,
+                (
+                    "code_generation",
+                    "unit_tests",
+                    "traceability_matrix",
+                    "pull_request",
+                    "git_operations",
+                ),
+            )
+            self._clear_delivery_state(state)
+            state = await self.ops.run_code_chunk(
                 state
             )
 
@@ -267,11 +332,32 @@ class AgentWorkflowService:
                 f"{current_stage}"
             )
 
+        state.pop("regeneration_feedback", None)
         await self._workflow_run_repository.update(
             run_id=run_id,
             current_stage=state["current_stage"],
             status=state["status"],
             workflow_state=state,
         )
+        return state
 
-        return state  
+    @staticmethod
+    def _clear_regenerated_stages(
+        state: WorkflowState,
+        stage_ids: tuple[str, ...],
+    ) -> None:
+        state["stages"] = [
+            stage
+            for stage in state.get("stages", [])
+            if stage.get("id") not in stage_ids
+        ]
+        artifacts = state.get("artifacts", {})
+        for stage_id in stage_ids:
+            artifacts.pop(stage_id, None)
+        if "unit_tests" in stage_ids:
+            state.pop("test_execution", None)
+
+    @staticmethod
+    def _clear_delivery_state(state: WorkflowState) -> None:
+        for key in ("pending_pr_body", "branch_name", "commit_sha", "pr_url"):
+            state.pop(key, None)

@@ -194,6 +194,14 @@ class StubWorkflowService:
         }
 
 
+class FailingApproveWorkflowService(StubWorkflowService):
+    async def approve(self, run_id: UUID) -> dict[str, object]:
+        raise WorkflowExecutionError(
+            "Git operations",
+            "Git push failed with exit code 1: remote rejected the branch.",
+        )
+
+
 class FailingWorkflowService:
     async def start(
         self,
@@ -340,6 +348,36 @@ def test_workflow_approve_endpoint_resumes_at_next_approval_gate() -> None:
     assert response.json()["current_stage"] == "task_breakdown"
     assert response.json()["approval_required"] is True
     assert response.json()["stages"][0]["approval_status"] == "approved"
+
+
+def test_workflow_approve_endpoint_returns_actionable_git_failure() -> None:
+    run_id = UUID("b7ed2117-4e42-4bc2-9644-643af21d69a8")
+    app.dependency_overrides[get_workflow_service] = FailingApproveWorkflowService
+    try:
+        with TestClient(app) as client:
+            response = client.post(f"/api/v1/workflows/{run_id}/approve")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 502
+    assert "Git push failed with exit code 1" in response.json()["detail"]
+    assert "remote rejected the branch" in response.json()["detail"]
+
+
+def test_workflow_regenerate_endpoint_returns_approval_action_state() -> None:
+    run_id = UUID("b7ed2117-4e42-4bc2-9644-643af21d69a8")
+    app.dependency_overrides[get_workflow_service] = StubWorkflowService
+    try:
+        with TestClient(app) as client:
+            response = client.post(f"/api/v1/workflows/{run_id}/regenerate")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json()["run_id"] == str(run_id)
+    assert response.json()["current_stage"] == "technical_specification"
+    assert response.json()["status"] == "awaiting_approval"
+    assert response.json()["approval_required"] is True
 
 
 def test_workflow_reject_endpoint_records_feedback() -> None:

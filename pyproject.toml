@@ -23,11 +23,11 @@ dependencies = [
   "PyGithub>=2.5,<3.0",
   "atlassian-python-api>=3.41,<5.0",
   "httpx>=0.28,<1.0",
+  "pytest>=8.3,<9.0",
 ]
 
 [project.optional-dependencies]
 dev = [
-  "pytest>=8.3,<9.0",
   "pytest-asyncio>=0.25,<2.0",
   "aiosqlite>=0.20,<1.0",
   "ruff>=0.9,<1.0",

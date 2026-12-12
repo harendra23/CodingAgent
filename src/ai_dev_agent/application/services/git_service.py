@@ -71,21 +71,69 @@ class GitService:
             f"{self.slugify(title)}"
         )
 
-        result = subprocess.run(
-            ["git", "rev-parse", "--verify", branch_name],
+        #
+        # 1. LOCAL BRANCH EXISTS -> use it
+        #
+        local_result = subprocess.run(
+            [
+                "git",
+                "rev-parse",
+                "--verify",
+                branch_name,
+            ],
             cwd=repo_path,
             capture_output=True,
             text=True,
         )
-        if result.returncode == 0:
+
+        if local_result.returncode == 0:
             self._run(
                 repo_path,
                 "checkout",
                 branch_name,
             )
-            print(f"Using existing branch: {branch_name}")
+
+            print(f"Using existing local branch: {branch_name}")
             return branch_name
 
+        #
+        # 2. REMOTE BRANCH EXISTS -> fetch and use it
+        #
+        remote_result = subprocess.run(
+            [
+                "git",
+                "ls-remote",
+                "--heads",
+                "origin",
+                branch_name,
+            ],
+            cwd=repo_path,
+            capture_output=True,
+            text=True,
+        )
+
+        if remote_result.stdout.strip():
+            self._run(
+                repo_path,
+                "fetch",
+                "origin",
+                branch_name,
+            )
+
+            self._run(
+                repo_path,
+                "checkout",
+                "-b",
+                branch_name,
+                "FETCH_HEAD",
+            )
+
+            print(f"Using existing remote branch: {branch_name}")
+            return branch_name
+
+        #
+        # 3. CREATE NEW BRANCH
+        #
         self._run(
             repo_path,
             "checkout",
@@ -93,10 +141,7 @@ class GitService:
             branch_name,
         )
 
-        print(
-            f"Created branch: {branch_name}"
-        )
-
+        print(f"Created branch: {branch_name}")
         return branch_name
 
     def stage_files(
